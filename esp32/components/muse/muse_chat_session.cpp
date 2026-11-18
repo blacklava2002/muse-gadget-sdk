@@ -2786,7 +2786,9 @@ static bool tts_fetch(const tts_job_t &j)
 static void tts_task(void *arg)
 {
     (void)arg;
-    static tts_job_t j;
+    /* PSRAM, like s_turn: with TEXT_MAX at 32 KB (latest-reply builds) an
+     * internal copy of this struct starves the 1.75C's display start. */
+    EXT_RAM_BSS_ATTR static tts_job_t j;
     for (;;) {
         if (xQueueReceive(s_tts_jobs, &j, portMAX_DELAY) != pdTRUE) {
             continue;
@@ -2809,7 +2811,7 @@ static bool tts_start(const char *text)
             return false;
         }
     }
-    static tts_job_t j;
+    EXT_RAM_BSS_ATTR static tts_job_t j;   /* PSRAM: see tts_task */
     j.job = ++s_tts_job;
     strlcpy(j.text, text, sizeof(j.text));
     xStreamBufferReset(s_tts_rx);
