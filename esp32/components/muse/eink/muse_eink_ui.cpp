@@ -978,7 +978,8 @@ static void ui_task(void *arg)
                 float mode_t;
                 muse_state_mode(&mode_t);
                 muse_pose_t pose = {.mode = s_face.mode, .t = now, .mode_t = mode_t,
-                                    .level = s_level, .happy = muse_state_happiness(), .working = 0};
+                                    .level = s_level, .happy = muse_state_happiness(), .working = 0,
+                                    .dizzy = 0, .sleepy = 0, .waking = 0, .tickle = 0};
                 if (pose.mode == MUSE_MODE_SPEAKING && muse_voice_reply_waiting()) pose.mode = MUSE_MODE_IDLE;
                 muse_pixel_render(&pose);
                 render_art(s_face.answering ? s_read.px : s_canvas_px);
