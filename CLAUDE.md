@@ -16,7 +16,7 @@ contract and conventions: @esp32/AGENTS.md. Adding a board: @esp32/devices/AGENT
      put them on a command line that gets echoed. Read them from the file inside
      a script and report only "set" / "missing" and the length or prefix.
    - `esp32/tools/muse/board.sh build` injects them through
-     `tools/muse/secrets.py`. Don't edit `build-*/sdkconfig` by hand unless you
+     `tools/muse/build_secrets.py`. Don't edit `build-*/sdkconfig` by hand unless you
      must, and then without echoing the value.
    - Every `build-*/` directory and every flashed image contains them: never
      commit, upload or attach either.

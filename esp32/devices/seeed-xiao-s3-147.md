@@ -1,3 +1,19 @@
+<!--
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Seeed XIAO ESP32-S3 1.47 Touch Display
 
 The [Seeed Studio XIAO 1.47" IPS Touch Display (ESP32-S3)](https://www.seeedstudio.com/1-47-Inch-Touch-Display-Powered-by-XIAO-ESP32-S3-Plus-p-6996.html)
@@ -77,7 +93,8 @@ With several native-USB boards attached, pass the board's USB serial number
 
 ## Pair and use
 
-1. In the Muse app, turn on **Settings > Devices > Developer mode**, tap
+1. In the Muse app, turn on **Allow community devices** (**Settings > Devices >
+   Developer mode**), tap
    **Add Device** and pick the `MuseGadget-XXXXXX` the screen shows.
 2. Press **USR1** to confirm pairing, then choose a 2.4 GHz Wi-Fi network.
 3. Hold **USR1** while you speak and release it to send. The reply appears on

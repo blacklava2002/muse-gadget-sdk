@@ -1,18 +1,28 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
+#
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
-# You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Exercise real speaking controller and renderer without ESP-IDF or hardware."""
 import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # its helpers, also when run from esp32/ as tests.<module>
+from host_sanitizers import sanitizer_flags  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -138,7 +148,7 @@ int main(void) {
             p=Path(directory)
             (p/'test.c').write_text(source)
             cmd=shlex.split(os.environ.get('CC','cc'))+['-O1','-g','-Wall','-Wextra','-Werror',
-                 '-fsanitize=address,undefined','-fno-sanitize-recover=all',
+                 *sanitizer_flags('-fno-sanitize-recover=all'),
                  '-I',str(ROOT/'components/muse'),str(p/'test.c')]
             if renderer: cmd.append(str(ROOT/'avatar/muse_pixel.c'))
             subprocess.run(cmd+['-lm','-o',str(p/'test')],check=True,capture_output=True,text=True)

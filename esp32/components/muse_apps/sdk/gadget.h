@@ -1,5 +1,5 @@
 /*
- * gadget.h: the Muse gadget apps API, version 1.1 (draft).
+ * gadget.h: the Muse gadget apps API, version 1.3 (draft).
  *
  * Generated from components/muse_apps/sdk/api/api.json by components/muse_apps/sdk/api/gen_api.py. Don't edit it:
  * change api.json and run gen_api.py.
@@ -25,7 +25,7 @@
 #include <stdint.h>
 
 #define GADGET_API_MAJOR 1
-#define GADGET_API_MINOR 1
+#define GADGET_API_MINOR 3
 
 #ifdef __wasm__
 #define GADGET_IMPORT(name) __attribute__((import_module("gadget"), import_name(#name)))
@@ -622,7 +622,7 @@
 #define DEV_VOC_INDEX 0  /* field */
 #define DEV_LIGHT "light"  /* Ambient light. */
 #define DEV_LIGHT_LUX 0  /* field, lx */
-#define DEV_ACCEL "accel"  /* Acceleration in the screen's frame: x right, y up, z out of the screen. Events from the IMU's own feature engine where it has one. */
+#define DEV_ACCEL "accel"  /* Acceleration in the screen's frame: x right, y up, z out of the screen. Held orientations use the top of the display as 12 o'clock: tilt_left at 9, tilt_right at 3, upright at 12, upside_down at 6. Face up and down refer to the glass facing the ceiling or floor. */
 #define DEV_ACCEL_X 0  /* field, g */
 #define DEV_ACCEL_Y 1  /* field, g */
 #define DEV_ACCEL_Z 2  /* field, g */
@@ -631,6 +631,18 @@
 #define DEV_ACCEL_SHAKE 2  /* event */
 #define DEV_ACCEL_FACE_UP 3  /* event */
 #define DEV_ACCEL_FACE_DOWN 4  /* event */
+#define DEV_ACCEL_TILT_LEFT 5  /* event */
+#define DEV_ACCEL_TILT_RIGHT 6  /* event */
+#define DEV_ACCEL_UPRIGHT 7  /* event */
+#define DEV_ACCEL_UPSIDE_DOWN 8  /* event */
+#define DEV_ORIENTATION "orientation"  /* Screen attitude from accel and gyro. Degrees about intrinsic Y (yaw), X (pitch), then Z (roll). Roll is positive toward 9 o'clock, pitch positive with glass toward the floor, yaw positive when swiveling right. Yaw starts at zero, can drift, and resets when orientation recovers from a sample gap or when measured gravity points opposite the estimate. Use the unit quaternion (w,x,y,z; screen to reference frame) near face up or down, where roll and yaw are coupled. */
+#define DEV_ORIENTATION_ROLL 0  /* field, deg */
+#define DEV_ORIENTATION_PITCH 1  /* field, deg */
+#define DEV_ORIENTATION_YAW 2  /* field, deg */
+#define DEV_ORIENTATION_QW 3  /* field */
+#define DEV_ORIENTATION_QX 4  /* field */
+#define DEV_ORIENTATION_QY 5  /* field */
+#define DEV_ORIENTATION_QZ 6  /* field */
 #define DEV_GYRO "gyro"  /* Rotation rate, in accel's axes. */
 #define DEV_GYRO_X 0  /* field, deg/s */
 #define DEV_GYRO_Y 1  /* field, deg/s */
@@ -860,6 +872,14 @@ GADGET_IMPORT(ui_grid_cell) int32_t ui_grid_cell(int32_t obj, int32_t col, int32
  * Scrolls an object's content.
  */
 GADGET_IMPORT(ui_scroll_to) int32_t ui_scroll_to(int32_t obj, int32_t x, int32_t y, int32_t animate);
+
+/*
+ * Selects a roller option, optionally scrolling to it. P_ANIM_DURATION sets
+ * the animation duration. P_SELECTED reports the target immediately. Setting
+ * P_SELECTED directly remains instantaneous. selected: Option index, from
+ * zero.
+ */
+GADGET_IMPORT(ui_roller_select) int32_t ui_roller_select(int32_t obj, int32_t selected, int32_t animate);
 
 /*
  * Scrolls its parents until the object is visible: the newest message in a

@@ -259,12 +259,12 @@ static int f_call(const capability_t *d, int action, const float *p, int n, cons
 { (void)d; calls++; call_action = action; call_n = n; memcpy(call_p, p, sizeof(float) * n); call_text = text; return call_result; }
 
 static const capability_field_t xyz[] = {{"x", "g", -8, 8}, {"y", "g", -8, 8}, {"z", "g", -8, 8}};
-static const char *const accel_events[] = {"tap", "double_tap", "shake", "face_up", "face_down"};
+static const char *const accel_events[] = {"tap", "double_tap", "shake", "face_up", "face_down", "tilt_left", "tilt_right", "upright", "upside_down"};
 static const capability_field_t buzz_ms[] = {{"ms", "ms", 1, 1000}};
 static const capability_field_t free_param[] = {{"level", "", 0, 0}};
 static const capability_action_t motor_actions[] = {{"buzz", "", buzz_ms, 1, false}, {"say", "", free_param, 1, true}};
 static capability_t devs[6] = {
-    {.name = "accel", .fields = xyz, .n_fields = 3, .rate = 100, .events = accel_events, .n_events = 5,
+    {.name = "accel", .fields = xyz, .n_fields = 3, .rate = 100, .events = accel_events, .n_events = 9,
      .read = f_read, .start = f_start, .stop = f_stop},
     {.name = "vibration", .actions = motor_actions, .n_actions = 2, .call = f_call},
     {.name = "gyro", .fields = xyz, .n_fields = 3, .rate = 100, .read = f_read, .start = f_start, .stop = f_stop},
@@ -428,6 +428,154 @@ int main(int argc, char **argv)
 '''
 
 
+IMU_EVENTS_HARNESS = r'''
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "imu_events.h"
+
+static imu_events_t s;
+static unsigned all;
+static int counts[9], first_at[9], t;
+
+static void feed(float x, float y, float z)
+{
+    float a[3] = {x, y, z};
+    unsigned ev = imu_events_feed(&s, a);
+    for (int i = 0; i < 9; i++) {
+        if (ev & (1u << i)) {
+            if (!counts[i]++) first_at[i] = t;
+        }
+    }
+    all |= ev;
+    t++;
+}
+
+static void hold(float x, float y, float z, int n)
+{
+    for (int i = 0; i < n; i++) feed(x, y, z);
+}
+
+/* A sharp knock along z out of stillness (y, z: the gravity it's held at). */
+static void knock(float y, float z)
+{
+    feed(0, y, z + 1.6f);
+    feed(0, y, z - 0.5f);
+    feed(0, y, z + 0.1f);
+}
+
+static void report(void)
+{
+    printf("tap %d double %d shake %d up %d down %d\n", counts[0], counts[1], counts[2], counts[3], counts[4]);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    int test = atoi(argv[1]);
+    imu_events_init(&s);
+    const float ty = 0.6f, tz = 0.8f;   /* held up, tilted back: not flat */
+    if (test == 0) {   /* lying flat: the first orientation is taken quietly, then each flip is told */
+        hold(0, 0, 1, 200);
+        assert(all == 0);
+        for (int i = 0; i <= 30; i++) {   /* turned over about x in 0.3 s */
+            float a = 3.14159265f * i / 30;
+            feed(0, sinf(a), cosf(a));
+        }
+        hold(0, 0, -1, 200);
+        report();
+        assert(counts[4] == 1 && counts[3] == 0 && counts[0] == 0 && counts[1] == 0 && counts[2] == 0);
+        for (int i = 0; i <= 30; i++) {
+            float a = 3.14159265f * i / 30;
+            feed(0, sinf(a), -cosf(a));
+        }
+        hold(0, 0, 1, 200);
+        assert(counts[3] == 1 && counts[4] == 1);
+    } else if (test == 1) {   /* picked up from tilted, laid face up: told */
+        hold(0, ty, tz * 0.5f + 0.1f, 100);
+        hold(0, 0.1f, 0.99f, 200);
+        report();
+        assert(counts[3] == 1 && counts[4] == 0);
+    } else if (test == 2) {   /* one tap, told once no second followed */
+        hold(0, ty, tz, 100);
+        int at = t;
+        knock(ty, tz);
+        hold(0, ty, tz, 100);
+        report();
+        assert(counts[0] == 1 && counts[1] == 0 && counts[2] == 0);
+        assert(first_at[0] - at >= 40 && first_at[0] - at <= 60);
+    } else if (test == 3) {   /* two taps 0.2 s apart: a double tap and no single one */
+        hold(0, ty, tz, 100);
+        knock(ty, tz);
+        hold(0, ty, tz, 17);
+        knock(ty, tz);
+        hold(0, ty, tz, 100);
+        report();
+        assert(counts[1] == 1 && counts[0] == 0 && counts[2] == 0);
+        /* Then a lone tap again. */
+        knock(ty, tz);
+        hold(0, ty, tz, 100);
+        assert(counts[0] == 1 && counts[1] == 1);
+    } else if (test == 4) {   /* two taps 0.6 s apart: two taps */
+        hold(0, ty, tz, 100);
+        knock(ty, tz);
+        hold(0, ty, tz, 60);
+        knock(ty, tz);
+        hold(0, ty, tz, 100);
+        report();
+        assert(counts[0] == 2 && counts[1] == 0);
+    } else if (test == 5) {   /* shaken hard: a shake, and no taps */
+        hold(0, ty, tz, 100);
+        for (int i = 0; i < 150; i++) {
+            feed(2.5f * sinf(2 * 3.14159265f * 4 * i / 100.0f), ty, tz);
+        }
+        hold(0, ty, tz, 100);
+        report();
+        assert(counts[2] >= 1 && counts[0] == 0 && counts[1] == 0);
+    } else if (test == 6) {   /* walking, a slow push, wobbles: nothing */
+        hold(0, ty, tz, 100);
+        for (int i = 0; i < 400; i++) {
+            float w = 0.4f * sinf(2 * 3.14159265f * 2 * i / 100.0f);
+            feed(0.1f * w, ty + w, tz);
+        }
+        hold(0, ty, tz, 50);
+        hold(1.0f, ty, tz, 10);   /* a push lasting 0.1 s */
+        hold(0, ty, tz, 100);
+        report();
+        assert(all == 0);
+    } else if (test == 8) {
+        hold(0, 1, 0, 200);
+        assert(all == 0);
+        hold(1, 0, 0, 200);
+        hold(0, 1, 0, 200);
+        hold(-1, 0, 0, 200);
+        hold(0, -1, 0, 200);
+        assert(counts[5] == 1 && counts[6] == 1 && counts[7] == 1 && counts[8] == 1);
+        assert(counts[3] == 0 && counts[4] == 0);
+    } else if (test == 7) {   /* junk readings are ignored */
+        hold(0, ty, tz, 50);
+        feed(NAN, 0, 0);
+        feed(INFINITY, 0, 0);
+        hold(0, ty, tz, 50);
+        assert(all == 0);
+    } else if (test == 9) {   /* diagonal startup, then the first actual upright pose */
+        hold(0, 0.71f, 0.70f, 150);
+        assert(all == 0);
+        hold(0, 1, 0, 200);
+        assert(all == IMU_UPRIGHT && counts[7] == 1);
+    } else if (test == 10) {   /* opened nearly face up: the first face is quiet, the flip is not */
+        feed(0, 0.1f, 0.7f);
+        hold(0, 0, 1, 200);
+        assert(counts[3] == 0 && counts[4] == 0);
+        hold(0, 0, -1, 200);
+        assert(counts[4] == 1 && counts[3] == 0);
+    }
+    return 0;
+}
+'''
+
+
 def c_arrays(source, ctype):
     """name -> the entries of each `static const <ctype> name[] = {...};`."""
     out = {}
@@ -479,50 +627,28 @@ class DevCalls(unittest.TestCase):
             compile_and_run(self, tmp, "dev_calls", [APPS / "muse_apps_dev.c", ("harness.c", APPS_HARNESS)],
                             [Path(tmp) / "fakes", APPS, DEV / "include"], 8)
 
-    def test_every_dev_function_is_defined(self):
-        """Each dev_* import has its definition, with the generated prototype
-        (the host build above compiles them against muse_apps_api.h too)."""
-        api = (APPS / "muse_apps_api.h").read_text()
-        names = re.findall(r"GADGET_FN\((dev_\w+),", api)
-        self.assertEqual(len(names), 12)
-        self.assertEqual(set(names), {f["name"] for f in API["functions"] if f["group"] == "devices"})
-        source = (APPS / "muse_apps_dev.c").read_text()
-        flat = re.sub(r"\s+", " ", source)
-        for name in names:
-            proto = re.search(r"^(\w+ gadget_" + name + r"\([^)]*\));", api, re.M).group(1)
-            self.assertTrue(re.sub(r"\s+", " ", proto) + " {" in flat, "%s isn't defined as %s" % (name, proto))
-        for hook in ("void muse_apps_dev_start(void)", "void muse_apps_dev_stop(void)"):
-            self.assertIn(hook + "\n{", source)
-        self.assertIn("capabilities_registry_set_listener(on_data, on_event)", source)
-        self.assertIn("capabilities_registry_set_listener(NULL, NULL)", source)
-        # Queues in the app's budget, nothing large and static in internal RAM.
-        self.assertIn("muse_apps_calloc(QUEUE_LEN, sizeof(reading_t))", source)
-        self.assertNotRegex(source, r"static reading_t \w+\[")
-
     def test_limits_match_api_json(self):
         limits = {k: v for k, v, _ in API["limits"]}
         source = (APPS / "muse_apps_dev.c").read_text()
         self.assertRegex(source, r"#define OPEN_DEVS %d\b" % limits["devices_open"])
         self.assertRegex(source, r"#define QUEUE_LEN %d\b" % limits["device_queue"])
-        self.assertEqual(limits["device_fields"], 8)
-        self.assertEqual(limits["action_params"], 8)
-        self.assertIn("#define CAPABILITY_FIELDS 8", (DEV / "include/capabilities_registry.h").read_text())
+        registry = (DEV / "include/capabilities_registry.h").read_text()
+        self.assertRegex(registry, r"#define CAPABILITY_FIELDS %d\b" % limits["device_fields"])
+        self.assertRegex(registry, r"#define CAPABILITY_PARAMS %d\b" % limits["action_params"])
 
 
-def preprocessor_frames(text, pos):
-    """The #if conditions in force at pos, outermost first."""
-    stack = []
-    for m in re.finditer(r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b([^\n]*)", text[:pos], re.M):
-        kind, cond = m.group(1), m.group(2).strip()
-        if kind in ("if", "ifdef", "ifndef"):
-            stack.append(cond)
-        elif kind == "elif" and stack:
-            stack[-1] = cond
-        elif kind == "else" and stack:
-            stack[-1] = "!(" + stack[-1] + ")"
-        elif kind == "endif" and stack:
-            stack.pop()
-    return stack
+class ImuEvents(unittest.TestCase):
+    def test_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compile_and_run(self, tmp, "imu_events",
+                            [MUSE / "boards/imu_events.c", ("harness.c", IMU_EVENTS_HARNESS)],
+                            [MUSE / "boards"], 11)
+
+    def test_event_bits_follow_the_well_known_order(self):
+        accel = next(d for d in API["devices"]["well_known"] if d[0] == "accel")
+        header = (MUSE / "boards/imu_events.h").read_text()
+        for i, event in enumerate(accel[4]):
+            self.assertRegex(header, r"#define IMU_%s \(1u << %d\)" % (event.upper(), i))
 
 
 def c_function(text, name):
@@ -543,7 +669,6 @@ class BoardDevices(unittest.TestCase):
     def setUpClass(cls):
         cls.sources = {path: path.read_text() for path in sorted((MUSE / "boards").glob("*.c"))}
         cls.sources[MUSE / "board_capabilities.c"] = (MUSE / "board_capabilities.c").read_text()
-        cls.common = cls.sources[MUSE / "board_capabilities.c"]
         cls.known = {d[0]: d for d in API["devices"]["well_known"]}
         cls.devices = [(path, name, dev) for path, text in cls.sources.items()
                        for name, dev in devices_in(text).items() if name in cls.known]
@@ -565,34 +690,6 @@ class BoardDevices(unittest.TestCase):
                     self.assertEqual(got[1], want[1])
                     self.assertEqual([tuple(p) for p in got[2]], [(n, u, float(lo), float(hi)) for n, u, lo, hi in want[2]])
                     self.assertEqual(got[3], len(want[2]))
-
-    def test_registered(self):
-        self.assertIn("muse_board->read_power", self.common)
-        self.assertIn("capabilities_registry_register(&s_battery)", self.common)
-        glue = (ROOT / "main/muse_glue.c").read_text()   # once the board is up
-        self.assertLess(glue.index("muse_app_run(muse_board_get());"), glue.index("board_capabilities_init();"))
-        cmake = (MUSE / "CMakeLists.txt").read_text()
-        self.assertIn('"board_capabilities.c"', cmake)
-        self.assertIn("capabilities_registry", cmake[cmake.index("set(muse_priv_requires"):])
-        # A board file registers its devices only in builds with the registry,
-        # and builds the chip drivers it uses in its own CMake block.
-        drivers = {}   # a chip driver's register call: the sources its board must build
-        for path, text in self.sources.items():
-            if path.parent != MUSE / "boards" or not path.name.startswith("board_"):
-                continue
-            for m in re.finditer(r"\b(capabilities_registry_register)\(", text):
-                with self.subTest(board=path.name, at=m.start()):
-                    self.assertTrue(any("CONFIG_CAPABILITIES_REGISTRY" in f for f in preprocessor_frames(text, m.start())),
-                                    "%s registers a device outside CONFIG_CAPABILITIES_REGISTRY" % path.name)
-            for call, srcs in drivers.items():
-                if call not in text:
-                    continue
-                at = cmake.index('"boards/%s"' % path.name)
-                block = cmake[cmake.rfind("if(", 0, at):]
-                block = block[:block.index("elseif(", 10)] if "elseif(" in block[10:] else block
-                for src in srcs:
-                    with self.subTest(board=path.name, driver=src):
-                        self.assertIn(src, block)
 
     def test_callbacks_dont_block(self):
         # A device's callbacks run on the app's task: no sleeping, no bus

@@ -4,8 +4,12 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from host_sanitizers import sanitizer_flags  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 JSON = Path(os.environ.get(
@@ -21,7 +25,7 @@ class WebhookProto(unittest.TestCase):
             built = subprocess.run(
                 [*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', '-D_DEFAULT_SOURCE', '-O1',
                  '-Wall', '-Wextra', '-Werror',
-                 '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-fno-omit-frame-pointer',
+                 *sanitizer_flags('-fno-sanitize-recover=undefined'),
                  '-I', str(JSON), '-I', str(ROOT / 'components/muse'),
                  '-I', str(ROOT / 'components/minimp3/include'),
                  str(ROOT / 'tests/webhook_proto_harness.c'),

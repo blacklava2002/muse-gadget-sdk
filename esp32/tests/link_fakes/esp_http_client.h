@@ -19,6 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef int esp_err_t;
 
@@ -28,6 +29,8 @@ typedef int esp_err_t;
 #ifndef ESP_FAIL
 #define ESP_FAIL -1
 #endif
+#define ESP_ERR_HTTP_EAGAIN 0x7007               /* a read timed out before any data */
+#define ESP_ERR_HTTP_REDIRECT_DOWNGRADE 0x700d   /* an HTTPS origin's redirect off https, refused */
 
 typedef enum {
     HTTP_METHOD_GET = 0,
@@ -85,8 +88,14 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t client);
 int esp_http_client_get_status_code(esp_http_client_handle_t client);
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client);
 esp_err_t esp_http_client_get_url(esp_http_client_handle_t client, char *url, int len);
-esp_err_t esp_http_client_delete_header(esp_http_client_handle_t client, const char *key);
 esp_err_t esp_http_client_set_redirection(esp_http_client_handle_t client);
+esp_err_t esp_http_client_open(esp_http_client_handle_t client, int write_len);
+int64_t esp_http_client_fetch_headers(esp_http_client_handle_t client);
+int esp_http_client_read(esp_http_client_handle_t client, char *buffer, int len);
+bool esp_http_client_is_complete_data_received(esp_http_client_handle_t client);
+esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t client, int timeout_ms);
+esp_err_t esp_http_client_close(esp_http_client_handle_t client);
+esp_err_t esp_http_client_clear_response_buffer(esp_http_client_handle_t client);
 
 /* Streaming API, used by the fork's ElevenLabs TTS fetch in muse_chat_session.cpp. */
 esp_err_t esp_http_client_open(esp_http_client_handle_t client, int len);

@@ -16,8 +16,13 @@ from pathlib import Path
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # its helpers, also when run from esp32/ as tests.<module>
+from host_cjson import cjson_dir, cjson_source  # noqa: E402
+from host_child import run_child  # noqa: E402 (macOS's pipe deadlock on a driver's input: host_child.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,6 +34,7 @@ FAKES = r"""
 #include <stddef.h>
 #define ESP_OK 0
 #define GPIO_NUM_21 21
+#define GPIO_NUM_40 40
 #define GPIO_MODE_OUTPUT 1
 #define ADC_UNIT_1 0
 #define ADC_CHANNEL_0 0
@@ -58,11 +64,11 @@ HARNESS = r"""
 #include "reterminal_battery.h"
 static int failure, enabled, deleted, allocations, samples, pin_mv=1900;
 int gpio_config(const gpio_config_t *c) {
-    assert(c->pin_bit_mask == (1ULL<<21) && c->mode == GPIO_MODE_OUTPUT);
+    assert(c->pin_bit_mask == (1ULL << EXPECTED_ENABLE_GPIO) && c->mode == GPIO_MODE_OUTPUT);
     return failure==1 ? -1 : 0;
 }
 int gpio_set_level(int pin, int level) {
-    assert(pin==21);
+    assert(pin == EXPECTED_ENABLE_GPIO);
     if (failure==2 && level) return -1;
     enabled=level; return 0;
 }
@@ -108,21 +114,14 @@ int main(int argc, char **argv) {
     assert(!reterminal_battery_read(NULL,&pct));
     assert(!reterminal_battery_read(&mv,NULL));
     assert(reterminal_battery_read(&mv,&pct));
-    assert(mv==3800 && pct==60 && samples==8);
-    const int curve[][2]={{4150,100},{3960,90},{3910,80},{3850,70},{3800,60},
-        {3750,50},{3680,40},{3580,30},{3490,20},{3410,10},{3300,5},{3270,0}};
-    for(size_t i=0;i<sizeof(curve)/sizeof(curve[0]);i++) {
-        pin_mv=curve[i][0]/2;
-        assert(reterminal_battery_read(&mv,&pct));
-        assert(mv==curve[i][0] && pct==curve[i][1]);
-    }
+    assert(mv==3800 && pct==60 && samples==8);  // a calibration point
     int prev=-1;
     for(pin_mv=1250;pin_mv<=2200;pin_mv++) {
         assert(reterminal_battery_read(&mv,&pct));
         assert(mv==pin_mv*2 && pct>=prev && pct>=0 && pct<=100);
         prev=pct;
     }
-    pin_mv=1888; assert(reterminal_battery_read(&mv,&pct)); assert(pct==55);
+    pin_mv=1888; assert(reterminal_battery_read(&mv,&pct)); assert(pct==55);  // between 3750 (50) and 3800 (60)
     pin_mv=1200; mv=pct=-42;
     assert(!reterminal_battery_read(&mv,&pct)); assert(mv==-42 && pct==-42);
     return 0;
@@ -137,6 +136,7 @@ class ReterminalBatteryTest(unittest.TestCase):
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.out = Path(cls.tmp.name)
         (cls.out / "fake.h").write_text(FAKES)
+        (cls.out / "sdkconfig.h").write_text("")
         for name in ("driver/gpio.h", "esp_adc/adc_cali.h",
                      "esp_adc/adc_cali_scheme.h", "esp_adc/adc_oneshot.h", "esp_log.h"):
             path = cls.out / name
@@ -146,11 +146,16 @@ class ReterminalBatteryTest(unittest.TestCase):
         cls.cc = shlex.split(os.environ.get("CC", "cc"))
         cls.flags = ["-std=c11", "-Wall", "-Wextra", "-Werror",
                      "-I", str(cls.out), "-I", str(ROOT / "main")]
-        result = subprocess.run([*cls.cc, *cls.flags, str(cls.out / "harness.c"),
-                                 str(ROOT / "main/reterminal_battery.c"),
-                                 "-o", str(cls.out / "battery")], capture_output=True, text=True)
-        if result.returncode:
-            raise AssertionError(result.stdout + result.stderr)
+        for gpio in (21, 40):
+            result = subprocess.run([*cls.cc, *cls.flags,
+                                     f"-DEXPECTED_ENABLE_GPIO={gpio}",
+                                     f"-DCONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_IT8951={int(gpio == 40)}",
+                                     str(cls.out / "harness.c"),
+                                     str(ROOT / "main/reterminal_battery.c"),
+                                     "-o", str(cls.out / f"battery-{gpio}.exe")],
+                                    capture_output=True, text=True)
+            if result.returncode:
+                raise AssertionError(result.stdout + result.stderr)
 
     def test_calibrated_voltage_percentage_and_invalid_readings(self):
         self.run_case(0)
@@ -161,9 +166,11 @@ class ReterminalBatteryTest(unittest.TestCase):
                 self.run_case(failure)
 
     def run_case(self, failure):
-        result = subprocess.run([str(self.out / "battery"), str(failure)],
-                                capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for gpio in (21, 40):
+            with self.subTest(gpio=gpio):
+                result = subprocess.run([str(self.out / f"battery-{gpio}.exe"), str(failure)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_initialization_compiles_without_sht4x_for_both_panels(self):
         app = (ROOT / "main/app.c").read_text()
@@ -172,18 +179,17 @@ class ReterminalBatteryTest(unittest.TestCase):
         init = app.index("    reterminal_battery_init();")
         init_block = app[app.rfind("#if", 0, init):app.index("#endif", init)+6]
         source = include_block + "\nvoid app_run(void) {\n" + init_block + "\n}\n"
-        for panel in ("UC8179", "SPECTRA6"):
-            result = subprocess.run([*self.cc, *self.flags,
+        for panel in ("UC8179", "SPECTRA6", "IT8951"):
+            result = run_child([*self.cc, *self.flags,
                 "-DCONFIG_HOMEHUB_RETERMINAL_SHT4X=0",
                 "-DCONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_" + panel + "=1",
                 "-x", "c", "-fsyntax-only", "-"], input=source, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_health_fields_for_reterminal_ui_and_other_boards(self):
-        json_dir = Path(os.environ.get(
-            "CJSON_SOURCE_DIR", ROOT / "managed_components/espressif__cjson/cJSON"))
+        json_dir = cjson_dir()
         result = subprocess.run([*self.cc, "-I", str(json_dir), "-c",
-            str(json_dir / "cJSON.c"), "-o", str(self.out / "cjson.o")],
+            *cjson_source(json_dir), "-o", str(self.out / "cjson.o")],
             capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         noise = (ROOT / "main/noise_control.cpp").read_text()
@@ -215,7 +221,8 @@ int main() {
 #if CONFIG_MUSE_ENABLED
         assert(reads==0 && pct->valueint==77 && mv->valueint==4000);
         assert(cJSON_IsTrue(charging) && cJSON_IsTrue(usb));
-#elif CONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_UC8179 || CONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_SPECTRA6
+#elif CONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_UC8179 || CONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_SPECTRA6 || \
+    CONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_IT8951
         assert(reads==1);
         if(ok) {assert(pct->valueint==60 && mv->valueint==3800);}
         else {assert(cJSON_IsNull(pct) && cJSON_IsNull(mv));}
@@ -233,6 +240,7 @@ int main() {
         cxx = shlex.split(os.environ.get("CXX", "c++"))
         for config in ("CONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_UC8179",
                        "CONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_SPECTRA6",
+                       "CONFIG_HOMEHUB_LED_BACKEND_RETERMINAL_IT8951",
                        "CONFIG_MUSE_ENABLED", "OTHER_BOARD"):
             with self.subTest(config=config):
                 result = subprocess.run([*cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",

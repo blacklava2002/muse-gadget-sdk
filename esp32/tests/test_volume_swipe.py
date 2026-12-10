@@ -1,10 +1,27 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Exercise the production volume recognizer without ESP-IDF or a display."""
 import os
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # its helpers, also when run from esp32/ as tests.<module>
+from host_sanitizers import sanitizer_flags  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,7 +72,7 @@ class VolumeSwipe(unittest.TestCase):
             binary = Path(tmp) / "volume_swipe"
             source.write_text(HARNESS)
             subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11",
-                            "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined",
+                            "-Wall", "-Wextra", "-Werror", *sanitizer_flags(kinds="undefined"),
                             "-I", str(ROOT / "components/muse"), str(source),
                             "-o", str(binary)], check=True, capture_output=True)
             subprocess.run([str(binary)], check=True)

@@ -1,17 +1,33 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
-# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Exercise production PSRAM reply handlers and turn completion with host-side event sinks."""
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # its helpers, also when run from esp32/ as tests.<module>
+from host_cjson import cjson_dir, cjson_source  # noqa: E402
+from host_sanitizers import sanitizer_flags  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
-JSON = Path(os.environ.get(
-    'CJSON_SOURCE_DIR', ROOT / 'managed_components/espressif__cjson/cJSON'
-))
+JSON = cjson_dir()
 
 
 class ChatSession(unittest.TestCase):
@@ -43,8 +59,10 @@ class ChatSession(unittest.TestCase):
 #include <initializer_list>
 #include "host_compat.h"
 #include "cJSON.h"
+#include "muse_options.h"
 #include "minimp3.h"
 #include "muse_chat_priv.h"
+#include "muse_state.h"
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER || CONFIG_MUSE_LATEST_REPLY
 #include "muse_review.h"
 #include "muse_text.h"
@@ -59,7 +77,16 @@ static std::atomic<bool> s_incoming_used{true};
 static char s_reply_shown[EV_TEXT];
 static int64_t s_last_seq, s_last_row_seq, s_marks[4];
 static void *psram_alloc(size_t n) { return malloc(n); }
+static muse_presence_t presence = MUSE_PRESENCE_UNKNOWN;
+static char presence_text[MUSE_PRESENCE_TEXT_MAX];
+static int presence_sets;
+void muse_state_set_presence(muse_presence_t p, const char *text) {
+    presence = p;
+    strlcpy(presence_text, text ? text : "", sizeof(presence_text));
+    presence_sets++;
+}
 static int captions, console_events;
+static char last_caption[EV_TEXT];
 static int done_events;
 static int64_t clock_us = 12345;
 static char done_text[EV_TEXT], console_type[32], console_fields[128];
@@ -68,7 +95,10 @@ static void mark(mark_t) {}
 static int64_t now_us() { return clock_us; }
 static void emit(muse_hatch_ev_t type, const char *text) {
     if (s_turn.text) return;
-    if (type == MUSE_HATCH_EV_REPLY) captions++;
+    if (type == MUSE_HATCH_EV_REPLY) {
+        captions++;
+        strlcpy(last_caption, text ? text : "", sizeof(last_caption));
+    }
     if (type == MUSE_HATCH_EV_DONE) {
         done_events++;
         strlcpy(done_text, text ? text : "", sizeof(done_text));
@@ -127,6 +157,8 @@ static int64_t open_stream(kind_t kind, const char *verb, const char *path, cons
     return 7;
 }
 static bool send_body(int64_t, const uint8_t *, size_t, bool) { return true; }
+/* The app's: Link's node id, which every chat body names (muse_chat_priv.h). */
+const char *muse_chat_node_id(void) { return "gadget-0a1b2c"; }
 static void disconnect(const char *) {}
 static bool send_reset(int64_t) { return true; }
 ''' + done + reset + handlers + start_tts + check + chat + r'''
@@ -357,8 +389,10 @@ static void chat_request(bool spoken) {
         text_begin("Hi");
     }
     assert(s_turn.phase == P_WAIT_REPLY && s_turn.text == !spoken);
-    assert(!strcmp(chat_body, spoken ? "{\"message\":\"Hi\",\"output_modality\":\"text\",\"device\":\"mcu-wearable\"}"
-                                     : "{\"message\":\"Hi\",\"output_modality\":\"text\"}"));
+    /* The gadget's node first, at the top level (never chat_context). */
+    assert(!strcmp(chat_body, spoken ? "{\"node_id\":\"gadget-0a1b2c\",\"message\":\"Hi\",\"output_modality\":\"text\","
+                                       "\"device\":\"mcu-wearable\"}"
+                                     : "{\"node_id\":\"gadget-0a1b2c\",\"message\":\"Hi\",\"output_modality\":\"text\"}"));
 }
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER || CONFIG_MUSE_LATEST_REPLY
 static char review[40000];
@@ -458,6 +492,39 @@ static void status(const char *code) {
     cJSON_AddStringToObject(payload, "activity_code", code);
     on_event(root);
     cJSON_Delete(root);
+}
+static void status_line(const char *json) {
+    cJSON *line = cJSON_Parse(json);
+    assert(line);
+    on_event(line);
+    cJSON_Delete(line);
+}
+/* The main chat's agent.status sets Muse's status for the face, whoever
+ * asked and whether or not a turn runs; a thread's, or one with no code, doesn't. */
+static void presence_follows_the_main_chat() {
+    status_line(R"({"type":"event","event":"agent.status","payload":{"activity_code":"online","activity_text":"online","is_thread":false}})");
+    assert(presence == MUSE_PRESENCE_IDLE && !strcmp(presence_text, "online") && presence_sets == 1);
+    status_line(R"({"type":"event","event":"agent.status","payload":{"activity_code":"working","activity_text":"Searching weather","message_id":"m1"}})");
+    assert(presence == MUSE_PRESENCE_BUSY && !strcmp(presence_text, "Searching weather"));
+    status_line(R"({"type":"event","event":"agent.status","payload":{"activity_code":"working","activity_text":"Side chat","is_thread":true}})");
+    assert(presence_sets == 2 && !strcmp(presence_text, "Searching weather"));
+    status_line(R"({"type":"event","event":"agent.status","payload":{"activity_text":"no code"}})");
+    assert(presence_sets == 2);
+    status_line(R"({"type":"event","event":"agent.status","payload":{"activity_code":"needs_approval","activity_text":"Needs approval"}})");
+    assert(presence == MUSE_PRESENCE_APPROVAL);
+    status_line(R"({"type":"event","event":"agent.status","payload":{"activity_code":"out_of_credits"}})");
+    assert(presence == MUSE_PRESENCE_NO_CREDITS && !presence_text[0]);
+    status_line(R"({"type":"event","event":"agent.status","payload":{"activity_code":"brand_new_code","activity_text":"Doing a new thing"}})");
+    assert(presence == MUSE_PRESENCE_BUSY && !strcmp(presence_text, "Doing a new thing"));
+    status_line(R"({"type":"event","event":"agent.status","payload":{"status":"running"}})");   /* an older server */
+    assert(presence == MUSE_PRESENCE_BUSY);
+    status_line(R"({"type":"event","event":"agent.status","payload":{"status":"completed"}})");
+    assert(presence == MUSE_PRESENCE_IDLE);
+    status_line(R"({"type":"event","event":"task.status","payload":{"status":"running"}})");   /* not Muse's status */
+    assert(presence == MUSE_PRESENCE_IDLE && presence_sets == 7);
+    begin();   /* the board's own turn: the face shows the turn, the status still follows */
+    status("responding");
+    assert(presence == MUSE_PRESENCE_BUSY && presence_sets == 8);
 }
 /* Plays out the turn's messages and lets it settle, as check_turn sees it. */
 static void settle() {
@@ -702,9 +769,113 @@ static void late_rows_by_their_own_order_and_content() {
     assert(s_turn.nmsgs == 3 && !strcmp(s_turn.msgs[0].id, "late") && s_turn.msgs[0].done);
     assert(s_turn.msgs[0].len == 6 && s_turn.msgs[1].done && !strcmp(s_turn.msgs[2].id, "outer"));
 }
+static void canonical_reply(const char *id, const char *parent, const char *text) {
+    cJSON *line = cJSON_Parse(R"({"type":"event","event":"message.assistant","payload":{
+        "display_text":"","content":"","transcript":{"messages":[
+            {"role":"user","content":[{"type":"text","text":"Private request"}]},
+            {"role":"tool","content":[{"type":"text","text":"Private tool result"}]},
+            {"role":"assistant","content":[{"type":"thinking","text":"Private reasoning"},
+                {"type":"text","text":"First line"},{"type":"text","text":"Second line"}]}]}}})");
+    assert(line);
+    cJSON *payload = cJSON_GetObjectItem(line, "payload");
+    cJSON_AddStringToObject(payload, "message_id", id);
+    cJSON_AddStringToObject(payload, "reply_to_message_id", parent);
+    if (text) {
+        cJSON *rows = cJSON_GetObjectItem(cJSON_GetObjectItem(payload, "transcript"), "messages");
+        cJSON *blocks = cJSON_GetObjectItem(cJSON_GetArrayItem(rows, 2), "content");
+        cJSON_SetValuestring(cJSON_GetObjectItem(cJSON_GetArrayItem(blocks, 1), "text"), text);
+        cJSON_DeleteItemFromArray(blocks, 2);
+    }
+    on_event(line);
+    cJSON_Delete(line);
+}
+static void canonical_late_progress_and_completion() {
+    detach();
+    canonical_reply("foreign", "elsewhere", "Another request");
+    assert(!s_incoming);
+    canonical_reply("progress", "note", nullptr);
+    assert(s_incoming && cJSON_GetArraySize(s_pending.replies) == 1);
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(s_pending.replies, 0),
+        "display_text")), "First line\nSecond line"));
+    incoming_play(s_turn.gen + 1);
+    assert(s_turn.nmsgs == 1 && s_turn.msgs[0].done && s_turn.msgs[0].tts == TTS_QUEUED);
+    assert(s_turn.msgs[0].len == strlen("First line\nSecond line"));
+    settle();
+    assert(s_pending.active);
+    canonical_reply("progress", "note", nullptr);
+    assert(!s_incoming);
+    status("online");
+    canonical_reply("finished", "progress", "The task is complete.");
+    assert(s_incoming);
+    incoming_play(s_turn.gen + 1);
+    assert(s_turn.nmsgs == 1 && !strcmp(s_turn.msgs[0].id, "finished"));
+    assert(s_turn.msgs[0].tts == TTS_QUEUED && s_turn.msgs[0].len == 21);
+    settle();
+    assert(s_turn.phase == P_IDLE && !s_pending.active);
+}
+static void canonical_reply_during_notice() {
+    begin();
+    status("working");
+    clock_us += DETACH_US + 1;
+    check_turn();
+    assert(s_turn.detached);
+    canonical_reply("progress", "note", "I am checking now.");
+    assert(s_turn.nmsgs == 2 && s_turn.msgs[1].tts == TTS_QUEUED && s_turn.msgs[1].len == 18);
+    settle();
+    assert(s_pending.active);
+    canonical_reply("finished", "note", "All done.");
+    assert(s_incoming);
+}
+static void canonical_reply_is_bounded_at_a_whole_character() {
+    detach();
+    static char long_text[TEXT_MAX + 100];
+    memset(long_text, 'a', TEXT_MAX - 2);
+    strcpy(long_text + TEXT_MAX - 2, "\xc3\xa9" "overflow");
+    canonical_reply("long", "note", long_text);
+    assert(s_incoming);
+    cJSON *row = cJSON_GetArrayItem(s_pending.replies, 0);
+    const char *text = cJSON_GetStringValue(cJSON_GetObjectItem(row, "display_text"));
+    assert(text && strlen(text) == TEXT_MAX - 2 && !strchr(text, '\xc3'));
+    incoming_play(s_turn.gen + 1);
+    assert(s_turn.nmsgs == 1 && s_turn.msgs[0].tts == TTS_QUEUED && s_turn.msgs[0].len == TEXT_MAX - 2);
+}
+static void canonical_reply_reads_one_message_without_commentary() {
+    detach();
+    cJSON *line = cJSON_Parse(R"({"type":"event","event":"message.assistant","payload":{
+        "message_id":"final","reply_to_message_id":"note","transcript":{"messages":[
+            {"id":"assistant-msg-early","role":"assistant","content":[{"type":"text","text":"Already said"}]},
+            {"id":"assistant-msg-final","role":"assistant","content":[
+                {"type":"text","recipient":"commentary","text":"Hidden aside"},
+                {"type":"text","text":"Final answer"}]},
+            {"id":"assistant-msg-after","role":"assistant","content":[{"type":"text","text":"Not this row"}]}]}}})");
+    assert(line);
+    on_event(line);
+    cJSON_Delete(line);
+    assert(s_incoming && cJSON_GetArraySize(s_pending.replies) == 1);
+    assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetArrayItem(s_pending.replies, 0),
+        "display_text")), "Final answer"));
+}
+static void canonical_reply_never_reads_another_message() {
+    detach();
+    cJSON *line = cJSON_Parse(R"({"type":"event","event":"message.assistant","payload":{
+        "message_id":"tool","reply_to_message_id":"note","transcript":{"messages":[
+            {"id":"assistant-msg-early","role":"assistant","content":[{"type":"text","text":"Already said"}]},
+            {"id":"assistant-msg-tool","role":"assistant","content":[
+                {"type":"text","recipient":"commentary","text":"Hidden aside"}]}]}}})");
+    assert(line);
+    on_event(line);
+    cJSON_Delete(line);
+    assert(!s_incoming && cJSON_GetArraySize(s_pending.replies) == 0);
+}
 int main(int argc, char **argv) {
     assert(argc == 2);
     switch (atoi(argv[1])) {
+    case 43: presence_follows_the_main_chat(); break;
+    case 36: canonical_late_progress_and_completion(); break;
+    case 37: canonical_reply_during_notice(); break;
+    case 38: canonical_reply_is_bounded_at_a_whole_character(); break;
+    case 39: canonical_reply_reads_one_message_without_commentary(); break;
+    case 40: canonical_reply_never_reads_another_message(); break;
     case 0: rejected_deltas(); break;
     case 1: valid_parents(); break;
     case 2: bounded_rejections(); break;
@@ -733,7 +904,91 @@ int main(int argc, char **argv) {
     case 28: others_status_and_late_play(); break;
     case 29: chained_and_mid_stream_replies(); break;
     case 30: late_rows_by_their_own_order_and_content(); break;
+    case 31: {
+        muse_options_clear();
+        s_turn.phase = P_IDLE;
+        cJSON *line = cJSON_Parse(R"({"type":"event","event":"message.assistant","payload":{"message_id":"question","widgets":[{"kind":"option","widget_id":"choices","data":{"options":["Red","Green"]}}]}})");
+        on_event(line); cJSON_Delete(line);
+        muse_options_t q;
+        assert(muse_options_snapshot(&q) && q.count == 2 && q.status == MUSE_OPTIONS_READY);
+        assert(muse_options_request(q.generation,1));
+        line = cJSON_Parse(R"({"type":"event","event":"widget.state_updated","payload":{"host_message_id":"question","widget_id":"choices","state":{"version":1,"data":{"selectedText":"Green"}}}})");
+        on_event(line); cJSON_Delete(line);
+        assert(muse_options_snapshot(&q) && q.selected == 1 && q.saved);
+        break;
+    }
+    case 32: {
+        s_turn.texts=static_cast<char *>(calloc(MAX_MSGS,TEXT_MAX));
+        assert(s_turn.texts);
+        for (bool typed : {false, true}) {
+            muse_options_clear(); begin(typed);
+            event("delta.message_start","lunch","note");
+            event("delta.text_append","lunch","","What do you want for lunch?");
+            event("delta.text_append","lunch","","\n\n[[hatch_widget:meal]]");
+            if (!typed) {
+                assert(strstr(last_caption, "What do you want for lunch?"));
+                assert(!strstr(last_caption, "hatch_widget"));
+            }
+            cJSON *line=cJSON_Parse(R"({"type":"event","event":"delta.message_done","payload":{"message_id":"lunch","widgets":[{"kind":"option","widget_id":"meal","data":{"options":["Pasta","Salad"]}}]}})");
+            on_event(line); cJSON_Delete(line);
+            muse_options_t q;
+            assert(muse_options_snapshot(&q) && !strcmp(q.question,"What do you want for lunch?"));
+            /* Another message must not borrow the lunch question's streamed text. */
+            line=cJSON_Parse(R"({"type":"event","event":"message.assistant","payload":{"message_id":"other-question","widgets":[{"kind":"option","widget_id":"other-choices","data":{"options":["Yes","No"]}}]}})");
+            on_event(line); cJSON_Delete(line);
+            assert(muse_options_snapshot(&q) && !q.question[0]);
+        }
+        free(s_turn.texts); s_turn.texts=nullptr;
+        break;
+    }
+    case 33: {
+        muse_options_clear(); s_turn.phase=P_IDLE;
+        cJSON *line=cJSON_Parse(R"({"type":"event","event":"message.assistant","payload":{"message_id":"lunch","transcript":{"messages":[{"role":"assistant","content":[{"type":"text","text":"What do you want for lunch?\n[[hatch_widget:meal]]"}]}]},"widgets":[{"kind":"option","widget_id":"meal","data":{"options":["Pasta","Salad"]}}]}})");
+        on_event(line); cJSON_Delete(line);
+        muse_options_t q;
+        assert(muse_options_snapshot(&q) && !strcmp(q.question,"What do you want for lunch?"));
+        break;
+    }
+    case 42: {
+        s_turn.texts = static_cast<char *>(calloc(MAX_MSGS, TEXT_MAX));
+        begin(false);
+        event("delta.message_start", "lunch", "note");
+        event("delta.text_append", "lunch", "", "Lunch?");
+        for (const char *p = "[[hatch_widget:very_long_lunch_selection_identifier_1234567890]]"; *p; p++) {
+            char one[] = {*p, 0};
+            event("delta.text_append", "lunch", "", one);
+            assert(!strcmp(s_turn.texts, "Lunch?") && !strcmp(s_turn.msgs[0].tail, "Lunch?"));
+        }
+        event("delta.text_append", "lunch", "", " Pasta selected.");
+        assert(!strcmp(s_turn.texts, "Lunch? Pasta selected."));
+        begin(false);
+        event("delta.message_start", "next", "note");
+        event("delta.text_append", "next", "", "[");
+        assert(!captions);
+        event("delta.text_append", "next", "", "[hatch_widget:other]]Done");
+        assert(captions == 1 && !strcmp(last_caption, "Done"));
+        begin(true);
+        event("delta.message_start", "typed", "note");
+        event("delta.text_append", "typed", "", "[[hatch_widget:x]]OK");
+        event("delta.message_done", "typed");
+        assert(!strcmp(console_fields, R"("msg":0,"bytes":20)"));
+        free(s_turn.texts);
+        break;
+    }
 #if CONFIG_MUSE_BOARD_SENSECAP_WATCHER || CONFIG_MUSE_LATEST_REPLY
+    case 41: {
+        assert(muse_review_init() == 0);
+        s_turn.texts=static_cast<char *>(calloc(MAX_MSGS,TEXT_MAX));
+        assert(s_turn.texts);
+        begin(false);
+        event("delta.message_start", "lunch", "note");
+        event("delta.text_append", "lunch", "", "What do you want for lunch?\n\n[[hatch_widget:meal]]");
+        event("message.assistant", "lunch", "note", "What do you want for lunch?\n\n[[hatch_widget:meal]]");
+        assert(!strstr(reviewed(), "hatch_widget"));
+        assert(strstr(reviewed(), "What do you want for lunch?"));
+        free(s_turn.texts); s_turn.texts=nullptr;
+        break;
+    }
     case 18: typed_turns_replace_the_review(); break;
     case 19: review_keeps_the_whole_reply(); break;
     case 20: review_keeps_caption_pace(); break;
@@ -748,10 +1003,14 @@ int main(int argc, char **argv) {
                  '-I', str(ROOT / 'tests'), '-I', str(ROOT / 'components/muse'),
                  '-I', str(ROOT / 'components/minimp3/include')]
         commands = [
+            [*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', *flags, '-pthread',
+             '-I', str(ROOT / 'simulator/compat'), '-c', str(ROOT / 'components/muse/muse_options.c'), '-o', str(out / 'options.o')],
             [*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', *flags,
-             '-c', str(JSON / 'cJSON.c'), '-o', str(out / 'cjson.o')],
+             '-c', str(ROOT / 'components/muse/muse_options_json.c'), '-o', str(out / 'options-json.o')],
+            [*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', *flags,
+             '-c', *cjson_source(JSON), '-o', str(out / 'cjson.o')],
             [*shlex.split(os.environ.get('CXX', 'c++')), '-std=gnu++17', *flags,
-             str(out / 'session.cpp'), str(out / 'cjson.o'), '-o', str(out / 'session')],
+             str(out / 'session.cpp'), str(out / 'options.o'), str(out / 'options-json.o'), str(out / 'cjson.o'), '-o', str(out / 'session')],
         ]
         # The Watcher keeps whole replies for review: the same handlers, with the
         # real review store and fake FreeRTOS/heap headers.
@@ -770,12 +1029,13 @@ int main(int argc, char **argv) {
             [*shlex.split(os.environ.get('CC', 'cc')), '-std=gnu11', *flags, *watcher,
              '-c', str(ROOT / 'components/muse/muse_review.c'), '-o', str(out / 'review.o')],
             [*shlex.split(os.environ.get('CXX', 'c++')), '-std=gnu++17', *flags, *watcher,
-             str(out / 'session.cpp'), str(out / 'cjson.o'), str(out / 'review.o'), '-o', str(out / 'session-watcher')],
+             str(out / 'session.cpp'), str(out / 'options.o'), str(out / 'options-json.o'), str(out / 'cjson.o'), str(out / 'review.o'), '-o', str(out / 'session-watcher')],
         ]
         latest = [flag.replace('CONFIG_MUSE_BOARD_SENSECAP_WATCHER', 'CONFIG_MUSE_LATEST_REPLY') for flag in watcher]
         commands += [
             [*shlex.split(os.environ.get('CXX', 'c++')), '-std=gnu++17', *flags, *latest,
-             str(out / 'session.cpp'), str(out / 'cjson.o'), str(out / 'review.o'), '-o', str(out / 'session-latest')],
+             str(out / 'session.cpp'), str(out / 'options.o'), str(out / 'options-json.o'),
+             str(out / 'cjson.o'), str(out / 'review.o'), '-o', str(out / 'session-latest')],
         ]
         for command in commands:
             result = subprocess.run(command, capture_output=True, text=True)
@@ -788,6 +1048,18 @@ int main(int argc, char **argv) {
         binary = self.watcher_binary if watcher else self.binary
         result = subprocess.run([str(binary), str(case)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_widget_split_at_every_byte(self):
+        self.run_case(42)
+
+    def test_idle_widget_and_phone_selection_use_the_real_adapter(self):
+        self.run_case(31)
+
+    def test_widget_done_uses_only_its_own_streamed_question(self):
+        self.run_case(32)
+
+    def test_idle_canonical_transcript_supplies_the_picker_question(self):
+        self.run_case(33)
 
     def test_rejected_deltas_do_not_emit_or_complete_voice_or_typed_replies(self):
         self.run_case(0)
@@ -860,6 +1132,24 @@ int main(int argc, char **argv) {
     def test_slow_reply_detaches_only_while_muse_says_it_is_working(self):
         self.run_case(23)
 
+    def test_the_main_chats_status_reaches_the_face(self):
+        self.run_case(43)
+
+    def test_transcript_only_progress_and_final_reply_play_after_detaching(self):
+        self.run_case(36)
+
+    def test_transcript_only_reply_arriving_during_the_notice_is_spoken(self):
+        self.run_case(37)
+
+    def test_long_transcript_only_late_reply_keeps_whole_utf8_characters(self):
+        self.run_case(38)
+
+    def test_transcript_only_reply_reads_its_own_message_without_commentary(self):
+        self.run_case(39)
+
+    def test_transcript_only_reply_never_reads_another_message_in_its_place(self):
+        self.run_case(40)
+
     def test_late_reply_is_the_row_naming_the_request_and_plays_once(self):
         self.run_case(24)
 
@@ -882,7 +1172,458 @@ int main(int argc, char **argv) {
         self.run_case(29)
 
     def test_latest_reply_capture_and_caption_pace(self):
-        for case in (0, 1, 2, 18, 19, 20, 35):
+        for case in (0, 1, 2, 18, 19, 20, 35, 41):
             with self.subTest(case=case):
                 result = subprocess.run([str(self.binary.parent / 'session-latest'), str(case)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class ChatSessionWebSocket(unittest.TestCase):
+    """The production ws_recv against a scripted TLS stream."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        out = Path(cls.tmp.name)
+        source = (ROOT / 'components/muse/muse_chat_session.cpp').read_text()
+        io = source[source.index('static bool write_all('):source.index('static bool ws_send_binary(')]
+        recv = source[source.index('static ssize_t ws_recv('):source.index('/* Query escaping')]
+        # Close frames report through the shared device-key WebSocket result.
+        auth = (ROOT / 'components/noise_device_key_auth/include/noise_device_key_auth.h').read_text()
+        closed = re.search(r'^#define NOISE_DEVICE_KEY_WS_RECV_CLOSED .*$', auth, re.M).group(0)
+        close_state = re.search(r'^static uint16_t s_close_code;.*$', source, re.M).group(0)
+        code = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <initializer_list>
+#include <sys/types.h>
+typedef struct esp_tls esp_tls_t;
+#define ESP_TLS_ERR_SSL_WANT_READ (-0x6900)
+#define ESP_TLS_ERR_SSL_WANT_WRITE (-0x6880)
+#define IO_TIMEOUT_US (15 * 1000000LL)
+static constexpr bool kNoNet = false;
+static const char *TAG = "test", *last_error;
+#define ESP_LOGW(tag, ...) ((void)(tag))
+#define ESP_LOGE(tag, fmt, ...) ((void)(tag), last_error = (fmt))
+static int64_t clock_us;
+static int64_t now_us() { return clock_us; }
+static void vTaskDelay(int) { clock_us += 1000000; }
+static uint8_t in[2048], sent[2048];
+static size_t in_len, in_pos, sent_len;
+static ssize_t esp_tls_conn_read(esp_tls_t *, void *buf, size_t len) {
+    if (in_pos == in_len) return ESP_TLS_ERR_SSL_WANT_READ;
+    size_t n = in_len - in_pos < len ? in_len - in_pos : len;
+    memcpy(buf, in + in_pos, n);
+    in_pos += n;
+    return (ssize_t)n;
+}
+static uint16_t noise_device_key_ws_close_code(const uint8_t *p, size_t len) {
+    return len >= 2 ? (uint16_t)(p[0] << 8 | p[1]) : 0;
+}
+static ssize_t esp_tls_conn_write(esp_tls_t *, const void *buf, size_t len) {
+    assert(sent_len + len <= sizeof(sent));
+    memcpy(sent + sent_len, buf, len);
+    sent_len += len;
+    return (ssize_t)len;
+}
+''' + closed + '\n' + close_state + '\n' + io + recv + r'''
+static void reset() { in_len = in_pos = sent_len = 0; last_error = nullptr; clock_us = 0; }
+static void push(uint8_t b) { assert(in_len < sizeof(in)); in[in_len++] = b; }
+/* A server frame with the shortest length form; masked if asked. */
+static void frame(uint8_t opcode, const uint8_t *payload, size_t len, bool masked = false) {
+    static const uint8_t key[4] = { 0x37, 0xfa, 0x21, 0x3d };
+    push(0x80 | opcode);
+    uint8_t m = masked ? 0x80 : 0;
+    if (len < 126) {
+        push(m | len);
+    } else if (len <= 0xffff) {
+        push(m | 126); push(len >> 8); push(len & 0xff);
+    } else {
+        push(m | 127);
+        for (int i = 7; i >= 0; i--) push((uint64_t)len >> (8 * i));
+    }
+    if (masked) for (int i = 0; i < 4; i++) push(key[i]);
+    for (size_t i = 0; i < len; i++) push(payload[i] ^ (masked ? key[i & 3] : 0));
+}
+static uint8_t payload[1024];
+static void pings_get_exact_pongs() {
+    for (size_t i = 0; i < sizeof(payload); i++) payload[i] = (uint8_t)(i * 7 + 1);
+    static const uint8_t after[] = { 'a', 'f', 't', 'e', 'r' };
+    for (size_t len : { 0, 1, 124, 125 }) {
+        for (bool masked : { false, true }) {
+            reset();
+            frame(0x9, payload, len, masked);
+            frame(0x2, after, sizeof(after), masked);
+            uint8_t buf[256];
+            assert(ws_recv(nullptr, buf, sizeof(buf), true) == -3);
+            assert(sent_len == 6 + len);
+            const uint8_t pong[6] = { 0x8A, (uint8_t)(0x80 | len), 0, 0, 0, 0 };
+            assert(!memcmp(sent, pong, 6) && !memcmp(sent + 6, payload, len));
+            assert(ws_recv(nullptr, buf, sizeof(buf), true) == (ssize_t)sizeof(after));
+            assert(!memcmp(buf, after, sizeof(after)) && in_pos == in_len && !last_error);
+        }
+    }
+}
+static void long_control_frames_fail() {
+    for (size_t i = 0; i < sizeof(payload); i++) payload[i] = (uint8_t)(i * 7 + 1);
+    for (uint8_t opcode : { 0x9, 0xA, 0x8 }) {
+        for (size_t len : { 126, 200, 1000 }) {
+            reset();
+            frame(opcode, payload, len);
+            frame(0x2, payload, 5);
+            uint8_t buf[1024];
+            assert(ws_recv(nullptr, buf, sizeof(buf), true) == -1);
+            assert(sent_len == 0 && last_error && strstr(last_error, "control frame"));
+        }
+    }
+    /* Data frames of the same sizes still arrive whole. */
+    for (size_t len : { 126, 200, 1000 }) {
+        reset();
+        frame(0x2, payload, len, true);
+        uint8_t buf[1024];
+        assert(ws_recv(nullptr, buf, sizeof(buf), true) == (ssize_t)len);
+        assert(!memcmp(buf, payload, len) && sent_len == 0 && in_pos == in_len && !last_error);
+    }
+}
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    switch (atoi(argv[1])) {
+    case 0: pings_get_exact_pongs(); return 0;
+    case 1: long_control_frames_fail(); return 0;
+    default: return 2;
+    }
+}
+'''
+        (out / 'ws.cpp').write_text(code)
+        result = subprocess.run(
+            [*shlex.split(os.environ.get('CXX', 'c++')), '-std=gnu++17', '-Wall', '-Wextra', '-Werror',
+             *sanitizer_flags('-fno-sanitize-recover=undefined'),
+             str(out / 'ws.cpp'), '-o', str(out / 'ws')],
+            capture_output=True, text=True)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        cls.binary = out / 'ws'
+
+    def run_case(self, case):
+        result = subprocess.run([str(self.binary), str(case)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_pings_up_to_125_bytes_get_an_exact_pong_and_the_stream_stays_in_step(self):
+        self.run_case(0)
+
+    def test_control_frames_over_125_bytes_fail_the_connection_without_a_pong(self):
+        self.run_case(1)
+
+
+class ChatSessionStart(unittest.TestCase):
+    """The production muse_hatch_start() with allocations that can fail."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        out = Path(cls.tmp.name)
+        source = (ROOT / 'components/muse/muse_chat_session.cpp').read_text()
+        constants = source[source.index('#define MIC_RATE'):source.index('/* ---- Voice task')]
+        kinds = source.index('enum kind_t')
+        kinds = source[kinds:source.index('\n', kinds) + 1]
+        streams = source[source.index('struct stream_t {'):source.index('/* ---- The current turn')]
+        start = source.index('extern "C" void muse_hatch_start(void)')
+        start = source[start:source.index('\n}\n', start) + 3]
+        code = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#define CONFIG_MUSE_LATEST_REPLY 0
+#define CONFIG_MUSE_REALTIME_VOICE 0
+#define MALLOC_CAP_SPIRAM 1
+#define MALLOC_CAP_8BIT 2
+#define pdPASS 1
+#define MINIMP3_MAX_SAMPLES_PER_FRAME (1152 * 2)
+#define MUSE_HATCH_NOTE_TAIL "\"}]}"
+static const char *TAG = "test", *last_error;
+#define ESP_LOGE(tag, fmt, ...) ((void)(tag), last_error = (fmt))
+typedef void *QueueHandle_t;
+typedef void *StreamBufferHandle_t;
+struct cmd_t { int unused; };
+struct ev_t { int unused; };
+struct cJSON_Hooks { void *(*malloc_fn)(size_t); void (*free_fn)(void *); };
+static void cJSON_InitHooks(cJSON_Hooks *) {}
+''' + constants + kinds + streams + r'''
+static QueueHandle_t s_cmds, s_events;
+static StreamBufferHandle_t s_in, s_out;
+static struct { uint8_t *chunk, *mp3, *note; char *texts; int tts_msg; } s_turn;
+static int16_t *s_pcm, *s_pcm16;
+/* Stream line buffers are the only NDJSON_LINE_MAX allocations here. */
+static int fail_line = -1, line_allocs, lines_live, tasks, task_result = pdPASS;
+static void *psram_alloc(size_t n) {
+    if (n != NDJSON_LINE_MAX) return malloc(n);
+    if (line_allocs++ == fail_line) return nullptr;
+    lines_live++;
+    return malloc(n);
+}
+static void *json_alloc(size_t n) { return malloc(n); }
+static void heap_caps_free(void *p) { if (p) lines_live--; free(p); }   /* only line buffers are freed */
+static char handles[8];
+static int next_handle;
+static QueueHandle_t xQueueCreateWithCaps(int, size_t, int) { return &handles[next_handle++]; }
+static QueueHandle_t xQueueCreate(int, size_t) { return &handles[next_handle++]; }
+static StreamBufferHandle_t xStreamBufferCreateWithCaps(size_t, size_t, int) { return &handles[next_handle++]; }
+static void hatch_task(void *) {}
+static int xTaskCreatePinnedToCoreWithCaps(void (*fn)(void *), const char *, int, void *, int, void *, int, int) {
+    assert(fn == hatch_task);
+    tasks++;
+    return task_result;
+}
+''' + start + r'''
+static void started() {
+    muse_hatch_start();
+    assert(tasks == 1 && !last_error && line_allocs == MAX_STREAMS && lines_live == MAX_STREAMS);
+    for (const auto &s : s_streams) assert(s.line && s.cap == NDJSON_LINE_MAX);
+}
+static void failed() {
+    muse_hatch_start();
+    assert(last_error && strstr(last_error, "start failed") && lines_live == 0);
+    for (const auto &s : s_streams) assert(!s.line);
+}
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    int c = atoi(argv[1]);
+    if (c == 0) {
+        started();
+    } else if (c <= MAX_STREAMS) {
+        fail_line = c - 1;   /* that stream's line buffer */
+        failed();
+        assert(tasks == 0);
+    } else if (c == MAX_STREAMS + 1) {
+        task_result = 0;
+        failed();
+        assert(tasks == 1);
+    } else {
+        return 2;
+    }
+    return 0;
+}
+'''
+        (out / 'start.cpp').write_text(code)
+        result = subprocess.run(
+            [*shlex.split(os.environ.get('CXX', 'c++')), '-std=gnu++17', '-Wall', '-Wextra', '-Werror',
+             *sanitizer_flags('-fno-sanitize-recover=undefined'),
+             str(out / 'start.cpp'), '-o', str(out / 'start')],
+            capture_output=True, text=True)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        cls.binary = out / 'start'
+
+    def run_case(self, case):
+        result = subprocess.run([str(self.binary), str(case)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_start_with_every_buffer_starts_the_task(self):
+        self.run_case(0)
+
+    def test_a_missing_stream_line_buffer_fails_the_start_and_frees_the_others(self):
+        for case in range(1, 7):
+            with self.subTest(stream=case - 1):
+                self.run_case(case)
+
+    def test_a_failed_task_start_frees_the_stream_line_buffers(self):
+        self.run_case(7)
+
+
+class ChatSessionLineBuffers(unittest.TestCase):
+    """The production feed_lines(): a long event line grows its stream's buffer, which goes back to
+    NDJSON_LINE_MAX afterwards (#519)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        out = Path(cls.tmp.name)
+        source = (ROOT / 'components/muse/muse_chat_session.cpp').read_text()
+        constants = source[source.index('#define MIC_RATE'):source.index('/* ---- Voice task')]
+        kinds = source.index('enum kind_t')
+        kinds = source[kinds:source.index('\n', kinds) + 1]
+        streams = source[source.index('struct stream_t {'):source.index('/* ---- The current turn')]
+        helpers = source[source.index('static bool alive('):source.index('static void close_stream(')]
+        feed = source.index('static void feed_lines(')
+        feed = source[feed:source.index('\n}\n', feed) + 3]
+        # open_stream()'s reuse of a slot and disconnect()'s release of every slot, as written there
+        opened = source.index('static int64_t open_stream(')
+        reuse = source.index('    slot->id = id;', opened)
+        reuse = source[reuse:source.index('\n', source.index('shrink_line(slot);', reuse)) + 1]
+        gone = source.index('static void disconnect(')
+        gone = source.index('    for (auto &s : s_streams) {', gone)
+        gone = source[gone:source.index('\n    }\n', gone) + 7]
+        code = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#define CONFIG_MUSE_LATEST_REPLY 0
+#define CONFIG_MUSE_REALTIME_VOICE 0
+#define MALLOC_CAP_SPIRAM 1
+#define MALLOC_CAP_8BIT 2
+#define MINIMP3_MAX_SAMPLES_PER_FRAME (1152 * 2)
+#define MUSE_HATCH_NOTE_TAIL "\"}]}"
+static const char *TAG = "test";
+static int skipped;
+#define ESP_LOGW(tag, fmt, ...) ((void)(tag), skipped++)
+/* feed_lines() only parses a line and hands it on: a line is "parsed" into its length and ends. */
+struct cJSON { size_t len; char first, last; };
+static cJSON *cJSON_ParseWithLength(const char *p, size_t n) { return new cJSON{n, p[0], p[n - 1]}; }
+static void cJSON_Delete(cJSON *j) { delete j; }
+''' + constants + kinds + streams + r'''
+static int fail_shrink, grows, shrinks;
+/* Grows double a 16 KB buffer, so only a shrink asks for NDJSON_LINE_MAX. */
+static void *heap_caps_realloc(void *p, size_t n, int caps) {
+    assert(caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    bool shrink = n == NDJSON_LINE_MAX;
+    if (shrink && fail_shrink) return nullptr;
+    (shrink ? shrinks : grows)++;
+    return realloc(p, n);
+}
+''' + helpers + feed + r'''
+static void reopen(stream_t *slot, int64_t id, kind_t kind) {
+''' + reuse + r'''}
+static void release_all() {
+''' + gone + r'''}
+static size_t got[8];
+static int lines;
+static stream_t *ending;
+static void on_line(cJSON *j) {
+    assert(lines < 8);
+    got[lines++] = j->len;
+    assert(j->first == '{' && j->last == '}');
+    if (ending) ending->kind = K_NONE;   /* the handler ends its stream, as a turn's end can */
+}
+static stream_t *fresh() {
+    stream_t *s = &s_streams[0];
+    free(s->line);
+    *s = {};
+    s->id = 7;
+    s->kind = K_SUB;
+    s->line = static_cast<char *>(malloc(NDJSON_LINE_MAX));
+    s->cap = NDJSON_LINE_MAX;
+    lines = grows = shrinks = skipped = fail_shrink = 0;
+    ending = nullptr;
+    return s;
+}
+/* One NDJSON line of n bytes, newline included. */
+static char *line_of(size_t n) {
+    char *b = static_cast<char *>(malloc(n));
+    memset(b, 'x', n);
+    b[0] = '{';
+    b[n - 2] = '}';
+    b[n - 1] = '\n';
+    return b;
+}
+static void feed(stream_t *s, const char *p, size_t n, size_t piece) {
+    for (size_t at = 0; at < n; at += piece) feed_lines(s, reinterpret_cast<const uint8_t *>(p) + at, n - at < piece ? n - at : piece, on_line);
+}
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    const size_t big = 100 * 1024, short_line = 200;
+    char *b = line_of(big), *sl = line_of(short_line), *huge = line_of(SUB_LINE_MAX + 10);
+    stream_t *s = fresh();
+    switch (atoi(argv[1])) {
+    case 0:   /* short lines never grow the buffer */
+        for (int i = 0; i < 3; i++) feed(s, sl, short_line, 64);
+        assert(lines == 3 && got[2] == short_line - 1 && grows == 0 && shrinks == 0 && s->cap == NDJSON_LINE_MAX);
+        break;
+    case 1:   /* a long line arrives whole, then the buffer goes back, and the next line still parses */
+        feed(s, b, big, 1024);
+        assert(lines == 1 && got[0] == big - 1 && grows > 0 && shrinks == 1);
+        assert(s->cap == NDJSON_LINE_MAX && s->len == 0);
+        feed(s, sl, short_line, 1);
+        assert(lines == 2 && got[1] == short_line - 1 && s->cap == NDJSON_LINE_MAX);
+        break;
+    case 2: {   /* a long line and a short one in the same piece: the short one lands in the shrunk buffer */
+        char *both = static_cast<char *>(malloc(big + short_line));
+        memcpy(both, b, big);
+        memcpy(both + big, sl, short_line);
+        feed(s, both, big + short_line, big + short_line);
+        assert(lines == 2 && got[0] == big - 1 && got[1] == short_line - 1 && s->cap == NDJSON_LINE_MAX);
+        free(both);
+        break;
+    }
+    case 3:   /* a line over the cap is skipped, and the buffer still goes back */
+        feed(s, huge, SUB_LINE_MAX + 10, 4096);
+        assert(lines == 0 && skipped == 1 && s->cap == NDJSON_LINE_MAX && !s->overflow);
+        feed(s, sl, short_line, 64);
+        assert(lines == 1 && got[0] == short_line - 1);
+        break;
+    case 4:   /* a shrink that fails keeps the larger buffer working */
+        fail_shrink = 1;
+        feed(s, b, big, 1024);
+        assert(lines == 1 && s->cap > NDJSON_LINE_MAX);
+        feed(s, b, big, 1024);
+        assert(lines == 2 && got[1] == big - 1);
+        fail_shrink = 0;
+        feed(s, sl, short_line, 64);
+        assert(lines == 3 && s->cap == NDJSON_LINE_MAX);
+        break;
+    case 5:   /* a handler that ends the stream leaves the buffer to the slot's next open, which shrinks it */
+        ending = s;
+        feed(s, b, big, 1024);
+        assert(lines == 1 && s->kind == K_NONE && s->cap > NDJSON_LINE_MAX);
+        reopen(s, 8, K_DICT);
+        assert(s->id == 8 && s->kind == K_DICT && s->len == 0 && s->cap == NDJSON_LINE_MAX);
+        ending = nullptr;
+        feed(s, sl, short_line, 64);
+        assert(lines == 2 && got[1] == short_line - 1);
+        break;
+    case 6: {   /* a disconnect mid-line releases every grown buffer */
+        feed(s, b, big / 2, 1024);   /* half a long line: grown, not yet ended */
+        assert(lines == 0 && s->cap > NDJSON_LINE_MAX && s->len > 0);
+        release_all();
+        assert(s->kind == K_NONE && s->len == 0 && s->cap == NDJSON_LINE_MAX);
+        for (const auto &o : s_streams) assert(o.kind == K_NONE);
+        break;
+    }
+    default:
+        return 2;
+    }
+    free(b); free(sl); free(huge); free(s->line);
+    return 0;
+}
+'''
+        (out / 'lines.cpp').write_text(code)
+        result = subprocess.run(
+            [*shlex.split(os.environ.get('CXX', 'c++')), '-std=gnu++17', '-Wall', '-Wextra', '-Werror',
+             *sanitizer_flags('-fno-sanitize-recover=undefined'),
+             str(out / 'lines.cpp'), '-o', str(out / 'lines')],
+            capture_output=True, text=True)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        cls.binary = out / 'lines'
+
+    def run_case(self, case):
+        result = subprocess.run([str(self.binary), str(case)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_short_lines_never_grow_the_buffer(self):
+        self.run_case(0)
+
+    def test_a_long_line_arrives_whole_and_the_buffer_goes_back(self):
+        self.run_case(1)
+
+    def test_a_line_after_a_long_one_in_the_same_piece_parses(self):
+        self.run_case(2)
+
+    def test_a_line_over_the_cap_is_skipped_and_the_buffer_goes_back(self):
+        self.run_case(3)
+
+    def test_a_failed_shrink_keeps_the_larger_buffer_working(self):
+        self.run_case(4)
+
+    def test_a_stream_ended_by_its_handler_is_shrunk_when_reopened(self):
+        self.run_case(5)
+
+    def test_a_disconnect_mid_line_releases_the_grown_buffer(self):
+        self.run_case(6)

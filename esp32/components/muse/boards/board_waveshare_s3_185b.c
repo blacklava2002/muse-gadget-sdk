@@ -1,4 +1,19 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 /*
  * Waveshare ESP32-S3-Touch-LCD-1.85B: ESP32-S3R8 (16 MB flash, 8 MB octal
  * PSRAM), round 1.85" 360 px ST77916 LCD on QSPI with CST816S touch, ES8311
@@ -36,7 +51,7 @@
 #include "muse_lcd_bands.h"
 #include "muse_mem.h"
 #include "waveshare_s3_185b_init.h"
-#include "waveshare_s3_185b_power.h"
+#include "bq27220_power.h"
 
 static const char *TAG = "board";
 
@@ -357,7 +372,7 @@ static esp_err_t read_power(muse_power_t *out)
         err = i2c_master_bus_add_device(s_i2c, &cfg, &s_gauge);
     }
     if (err == ESP_OK) {
-        err = waveshare_185b_read_power(s_gauge, out->usb, out);
+        err = muse_bq27220_read_power(s_gauge, out->usb, out);
     }
     static esp_err_t last_err;
     static bool logged;
