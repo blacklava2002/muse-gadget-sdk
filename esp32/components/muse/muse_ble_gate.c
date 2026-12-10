@@ -21,7 +21,10 @@
 bool muse_ble_gate_is_provisioning(const char *cmd)
 {
     static const char *const CMDS[] = { "wifi.ssid", "wifi.pass", "wifi.connect", "wifi.forget",
-                                        "hatch.host", "hatch.vm", "hatch.token", "hatch.token+" };
+                                        "hatch.host", "hatch.vm", "hatch.token", "hatch.token+",
+                                        /* The webhook agent (muse_backend.c) decides where voice notes go. */
+                                        "backend", "webhook.url", "webhook.url+", "webhook.token",
+                                        "webhook.token+" };
     for (size_t i = 0; i < sizeof(CMDS) / sizeof(CMDS[0]); i++) {
         if (!strcmp(cmd, CMDS[i])) {
             return true;
