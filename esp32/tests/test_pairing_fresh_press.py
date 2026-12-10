@@ -1208,7 +1208,7 @@ static ReplyBox s_read;
 static int s_canvas_px;
 typedef enum { MUSE_MODE_BOOT, MUSE_MODE_IDLE, MUSE_MODE_LISTENING, MUSE_MODE_THINKING, MUSE_MODE_SPEAKING,
                MUSE_MODE_ERROR, MUSE_MODE_OFF, MUSE_MODE_COUNT } muse_mode_t;
-typedef struct { muse_mode_t mode; float t, mode_t, level, happy, working; } muse_pose_t;
+typedef struct { muse_mode_t mode; float t, mode_t, level, happy, working, dizzy, sleepy, waking, tickle; } muse_pose_t;
 typedef enum { MUSE_WIFI_OFF, MUSE_WIFI_NO_NETWORK, MUSE_WIFI_NOT_NEARBY, MUSE_WIFI_CONNECTING, MUSE_WIFI_CONNECTED,
                MUSE_WIFI_FAILED } muse_wifi_state_t;
 typedef struct { muse_wifi_state_t state; } muse_wifi_status_t;
