@@ -909,6 +909,16 @@ bool muse_hatch_incoming(void)
     return false;   /* replies come on the turn's own session */
 }
 
+/* Link's session has no pushes: nothing arrives without a turn. */
+bool muse_hatch_push_take(void)
+{
+    return false;
+}
+
+void muse_hatch_push_drop(void)
+{
+}
+
 muse_hatch_ev_t muse_hatch_turn_event(char *text, size_t cap)
 {
     pump();
