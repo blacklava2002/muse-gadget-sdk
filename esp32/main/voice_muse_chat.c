@@ -103,6 +103,19 @@ bool muse_settings_speaker_on(void) {
     return true;
 }
 
+// Messages Muse sends unasked (pushes) stay off: nothing here asked to hear them.
+bool muse_settings_pushes_on(void) {
+    return false;
+}
+
+// No face with modes: always idle, for the session's push check.
+__attribute__((weak)) muse_mode_t muse_state_mode(float *secs_in_mode) {
+    if (secs_in_mode) {
+        *secs_in_mode = 0;
+    }
+    return MUSE_MODE_IDLE;
+}
+
 // Muse's default page, for boards that never show reply text. A board that
 // does defines its own.
 __attribute__((weak)) void muse_state_page(const char *text, int *cols, int *lines) {
