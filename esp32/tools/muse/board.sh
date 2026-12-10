@@ -245,7 +245,7 @@ if [ "$cmd" = build ]; then
     clean
     mkdir -p $B
     # The SDK token and API keys, from secrets/ or the environment (never git).
-    python3 "$root/tools/muse/build_secrets.py" "$B/sdkconfig" || exit 1
+    python3 "$root/tools/muse/build_secrets.py" "$B/sdkconfig" < /dev/null || exit 1
     idf.py ${preview:-} -B $B -DIDF_TARGET=$target ${iris:-} -DSDKCONFIG=$B/sdkconfig \
         -DSDKCONFIG_DEFAULTS="$defaults" \
         build > "$log" 2>&1; rc=$?
