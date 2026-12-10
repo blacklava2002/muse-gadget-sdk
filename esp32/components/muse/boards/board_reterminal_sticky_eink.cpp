@@ -1,5 +1,19 @@
-/* Copyright (c) Meta Platforms, Inc. and affiliates.
- * SPDX-License-Identifier: Apache-2.0 */
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 #include <EInkDisplay.h>
 #include <cstring>
 #include <array>
@@ -61,6 +75,7 @@ static bool s_presented_valid;
 static int s_fast_count;
 static StickySettling s_settling;
 static constexpr int CLEAN_EVERY = 120;
+static constexpr unsigned DRIVES = 5;   // short pulses that take a changed pixel all the way
 
 static void sticky_begin(void *display)
 {
@@ -135,7 +150,7 @@ static void sticky_present(bool force_clean)
     if (clean) {
         s_settling.reset();
     } else {
-        turn_off = !s_settling.prepare(s_presented_frame, frame, 5);
+        turn_off = !s_settling.prepare(s_presented_frame, frame, DRIVES);
         window = refresh_window(s_settling.baseline, frame, row_bytes, rows);
         // The public single-buffer cleanup API seeds RED RAM, but also copies
         // its argument into the write buffer. Preserve and restore the target.
@@ -172,7 +187,8 @@ static bool sticky_pending() { return s_settling.pending != 0; }
 namespace muse_eink {
 const BoardRendering *board_rendering()
 {
-    static const BoardRendering rendering = {sticky_begin, sticky_present, sticky_invalidate, sticky_pending};
+    static const BoardRendering rendering = {sticky_begin, sticky_present, sticky_invalidate, sticky_pending,
+                                                DRIVES};
     return &rendering;
 }
 }  // namespace muse_eink

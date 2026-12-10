@@ -29,6 +29,7 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
+from musegadget import server_hosts
 from musegadget.ble_framing import ChunkAssembler, encode_chunks
 from musegadget.identity import Identity
 from musegadget.pairing import PairingError, PairingSession
@@ -71,6 +72,27 @@ class Credentials:
     api_url: str
     api_url_v2: str
     noise_host: str
+    # The VM the Muse app was connected to during setup, or "" (preferred_vm()).
+    preferred_vm_id: str = ""
+
+
+VM_ID_MAX = 64   # the ESP32's DEVICE_KEY_VM_ID_MAX
+
+
+def preferred_vm(value: object) -> str:
+    """provision_v2's ``preferred_vm_id`` when it is a VM id, else "".
+
+    A VM id is 1 to 64 printable ASCII characters with no spaces, as on the
+    ESP32. It is only a hint, so anything else is dropped rather than refusing
+    the setup.
+    """
+    if value is None or value == "":
+        return ""
+    if (isinstance(value, str) and 0 < len(value) <= VM_ID_MAX
+            and all("!" <= c <= "~" for c in value)):
+        return value
+    log.warning("setup's preferred_vm_id isn't a VM id; ignored")
+    return ""
 
 
 class ProvisionFailed(Exception):
@@ -248,6 +270,15 @@ class SetupController:
         ):
             self.send_status("error_missing_credentials")
             return
+        # Setup may name the servers the device sends its credentials to; one
+        # this client doesn't allow (server_hosts) refuses the whole command
+        # before any of it is applied.
+        if not (server_hosts.api_allowed(text("api_url"))
+                and server_hosts.api_allowed(text("api_url_v2"))
+                and server_hosts.noise_allowed(text("noise_host"))):
+            log.warning("setup named a server this client doesn't allow")
+            self.send_status("error_invalid_host")
+            return
         generation = 0
         with self._state_lock:
             if self._provisioning:
@@ -270,6 +301,7 @@ class SetupController:
             api_url=text("api_url"),
             api_url_v2=text("api_url_v2"),
             noise_host=text("noise_host"),
+            preferred_vm_id=preferred_vm(command.get("preferred_vm_id")),
         )
         threading.Thread(
             target=self._run_provision, args=(credentials, generation),

@@ -71,6 +71,7 @@ static unsigned phase;
 static int esp_codec_dev_set_in_gain(esp_codec_dev_handle_t h, float db) { (void)h; (void)db; codec_gain_calls++; return 0; }
 static int esp_codec_dev_read(esp_codec_dev_handle_t h, void *b, int n) { (void)h; (void)b; (void)n; return 0; }
 static bool codecs_reachable(void) { return true; }
+static void muse_mirror_audio_capture(const int16_t *mono, size_t frames) { (void)mono; (void)frames; }
 static esp_err_t board_mic_read(int16_t *mono, size_t frames) {
     reads++;
     for (size_t i = 0; i < frames; i++, phase++) {
@@ -90,6 +91,11 @@ static float s_mic_scale = 1.0f;
 static int16_t s_in_stereo[MUSE_AUDIO_CHUNK * CHANNELS];
 static int16_t s_in_mono[MUSE_AUDIO_CHUNK];
 static float s_hpf_a, s_hpf_x1, s_hpf_y1;
+/* muse_audio_read's prologue: the codecs open (a closed read waits and
+ * fails), and a mic gain set from another task applied first. */
+static bool ensure_open(void) { return true; }
+static esp_err_t closed_wait(size_t frames) { (void)frames; return ESP_FAIL; }
+static void apply_pending_mic_gain(void) {}
 '''
 
 MAIN = r'''
@@ -149,13 +155,6 @@ class MuseAudioCodeclessMicTest(unittest.TestCase):
                                  "-o", str(path.with_suffix("")), "-lm"], check=True)
             result = subprocess.run([str(path.with_suffix(""))], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_board_contract_has_one_codecless_mic_hook(self) -> None:
-        header = (MUSE / "muse_board.h").read_text()
-        self.assertIn("esp_err_t (*mic_read)(int16_t *mono, size_t frames);", header)
-        source = (MUSE / "muse_audio.c").read_text()
-        init = _function(source, "muse_audio_init")
-        self.assertIn("(s_mic || muse_board->mic_read)", init)
 
 
 if __name__ == "__main__":

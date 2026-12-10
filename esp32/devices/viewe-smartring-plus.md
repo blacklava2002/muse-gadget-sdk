@@ -1,3 +1,19 @@
+<!--
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # VIEWE SmartRing-Plus
 
 This profile builds Muse's avatar, touch settings, on-screen push-to-talk,
@@ -5,7 +21,7 @@ images, BLE setup, Wi-Fi, and the home-network tunnel for the VIEWESMART
 SmartRing-Plus (ESP32-S3-N16R8). Pairing with the Muse app and everything that
 needs it are untested on this board; see Hardware verification below.
 
-Buy it from [VIEWE](https://viewedisplay.com/product/smart-ring-plus-esp32-ai-chatbot-1-8-inch-smart-touch-display/).
+[Product page](https://viewedisplay.com/product/smart-ring-plus-esp32-ai-chatbot-1-8-inch-smart-touch-display/)
 
 The panel is a 360×360 round ST77916 on QSPI with a CST816 touch controller.
 Audio is an ES8311, with the speaker amplifier enable on GPIO45 and one analog

@@ -34,7 +34,9 @@ import socket
 import time
 from dataclasses import dataclass, field
 
-from musegadget import __version__, config, device_guide, muse_api, tls
+from musegadget import (
+    __version__, config, device_guide, error_report, muse_api, reaper, server_hosts, tls,
+)
 from musegadget.executor import Executor
 from musegadget.identity import Identity
 from musegadget.link_client import (
@@ -45,7 +47,7 @@ from musegadget.muse_turn import MuseTurn, _acknowledged_message_ids
 
 log = logging.getLogger(__name__)
 
-DEFAULT_NOISE_HOST = "hatch.metaaivm.com"
+DEFAULT_NOISE_HOST = server_hosts.NOISE_HOST
 BACKOFF_BASE_S = 2.0
 BACKOFF_MAX_S = 60.0
 AUTH_BACKOFF_MIN_S = 15.0
@@ -64,6 +66,27 @@ _SESSION_ID_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
 TOKEN_REFRESH_AGE_S = 3 * 3600
 TOKEN_RETRY_S = 300
 
+
+def select_vm(vms: list[dict], preferred_vm_id: object = None) -> dict | None:
+    """The VM to connect to: the one setup named, else the default, else the first.
+
+    ``preferred_vm_id`` is the VM the Muse app was connected to during setup
+    (pairing.json), matched against the id a session would connect with
+    (``vm_id``, else ``vm_name``). One that fetch_vms no longer lists (a reset
+    replaced it, say) is passed over for the account's default, as on the ESP32.
+    """
+    if isinstance(preferred_vm_id, str) and preferred_vm_id:
+        for vm in vms:
+            if (vm.get("vm_id") or vm.get("vm_name")) == preferred_vm_id:
+                return vm
+    return next((v for v in vms if v.get("is_default")), vms[0] if vms else None)
+
+
+def forget_owner_of(pairing: dict) -> None:
+    """The owner of `pairing` is gone: their state goes (config.forget_owner), unless the device was paired again
+    while the session that heard it ran, whose new owner's state stays."""
+    if not config.forget_owner(pairing=pairing):
+        log.warning("paired again meanwhile: the new pairing and its state stay")
 
 @dataclass
 class Backoff:
@@ -135,10 +158,12 @@ class Service:
             # describe() registers and a token refresh names.
             self.identity = self.identity.for_pairing(pairing)
             self._warn_if_sdk_token_changed(pairing)
-            pairing = await self._maybe_refresh(pairing)
-            if pairing is None:
-                await self._sleep(TOKEN_RETRY_S)
+            refreshed = await self._maybe_refresh(pairing)
+            if refreshed is None:
+                if config.load_json(config.PAIRING_FILE) == pairing:   # unchanged: try again later
+                    await self._sleep(TOKEN_RETRY_S)
                 continue
+            pairing = refreshed
 
             api = muse_api.api_root(pairing.get("api_url_v2", ""))
             vms, status = await asyncio.to_thread(
@@ -156,7 +181,7 @@ class Service:
                 token_rejected = True
                 continue
             token_rejected = False
-            vm = next((v for v in vms if v["is_default"]), vms[0] if vms else None)
+            vm = select_vm(vms, pairing.get("preferred_vm_id"))
             if vm is None:
                 await self._sleep(backoff.next_delay())
                 continue
@@ -165,7 +190,7 @@ class Service:
             if outcome is Outcome.STOPPED:
                 return
             if outcome is Outcome.UNPAIRED:
-                config.delete_json(config.PAIRING_FILE)
+                forget_owner_of(pairing)
                 log.warning("pairing removed; run `musegadget pair` to set up again")
                 continue
             healthy = lasted >= HEALTHY_SESSION_S
@@ -205,7 +230,7 @@ class Service:
 
     async def _session(self, vm: dict, pairing: dict) -> tuple[Outcome, float]:
         session = LinkSession(
-            noise_host=pairing.get("noise_host") or DEFAULT_NOISE_HOST,
+            noise_host=server_hosts.noise_host(pairing.get("noise_host")),
             vm_id=vm["vm_id"] or vm["vm_name"],
             vm_auth_token=vm["vm_auth_token"],
             device=self.describe(),
@@ -215,6 +240,8 @@ class Service:
         log.info("connecting to %s", vm["vm_name"] or vm["vm_id"])
         started = time.monotonic()
         self._current = session
+        crash = error_report.pending_message()
+        reporter = asyncio.ensure_future(self._report_crash(session, crash)) if crash else None
         try:
             outcome = await self.serve(session, vm, self._stop)
         except Exception as exc:
@@ -222,9 +249,27 @@ class Service:
             outcome = Outcome.CLOSED
         finally:
             self._current = None
+            if reporter is not None:
+                reporter.cancel()
+                await asyncio.gather(reporter, return_exceptions=True)
         lasted = time.monotonic() - (session.registered_at or time.monotonic())
         log.info("session ended: %s after %.0fs", outcome.value, time.monotonic() - started)
         return outcome, lasted
+
+    async def _report_crash(self, session: LinkSession, message: dict) -> None:
+        """Send the previous run's crash report once this session registers.
+
+        It stays saved until a send succeeds, so a session that ends first
+        leaves it for the next one.
+        """
+        await session.registered.wait()
+        try:
+            await session.send(message)
+        except Exception as exc:
+            log.info("could not report the previous crash: %s", type(exc).__name__)
+            return
+        error_report.mark_sent()
+        log.info("reported the previous crash to the Muse")
 
     def _warn_if_sdk_token_changed(self, pairing: dict) -> None:
         """Muse records a device's SDK token only when it pairs, so a token set
@@ -234,8 +279,8 @@ class Service:
             return
         if paired != config.sdk_token_hint(self.sdk_token):
             self._sdk_token_change_warned = True
-            log.warning("paired with SDK token %s, not this one; run `musegadget pair --force` "
-                        "to use it", paired)
+            log.warning("paired with another SDK token, not this one; run `musegadget pair --force` "
+                        "to use it")
 
     async def _maybe_refresh(self, pairing: dict, force: bool = False) -> dict | None:
         """Return current pairing, rotating tokens first if they are due.
@@ -256,17 +301,21 @@ class Service:
             self.sdk_token,
         )
         if tokens:
-            pairing = {
+            rotated = {
                 **pairing,
                 "access_token": tokens["access_token"],
                 "refresh_token": tokens["refresh_token"],
                 "access_token_saved_at": int(time.time()),
             }
-            config.save_json(config.PAIRING_FILE, pairing)
+            with config.owner_lock():
+                if config.load_json(config.PAIRING_FILE) != pairing:
+                    log.warning("pairing changed while its token rotated; not saving the rotated one")
+                    return None   # the loop reads the pairing there is now
+                config.save_json(config.PAIRING_FILE, rotated)
             log.info("device token rotated")
-            return pairing
+            return rotated
         if status == 401:
-            config.delete_json(config.PAIRING_FILE)
+            forget_owner_of(pairing)
             log.error("pairing revoked; run `musegadget pair` to set up again")
             return None
         # Transient failure: keep using the current token while it still works.
@@ -289,6 +338,10 @@ class Service:
         NDJSON stream of ``type: ready``, ``type: chat_event`` (with ``event``)
         and terminal ``type: error`` (with ``error``) records. The session ID
         is optional. A subscription ends on client or transport disconnect.
+
+        ``{"op": "muse_name"}`` gets ``{"ok": true, "muse_name": "..."}``: the
+        name the user gave their Muse, read once per connection, or null
+        until it is known.
         """
         path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         if path.exists():
@@ -315,7 +368,10 @@ class Service:
                 if isinstance(request, dict) and request.get("op") == "subscribe_chat":
                     await self._local_subscribe(request, reader, writer)
                     return
-                reply = await self._local_request(line)
+                if isinstance(request, dict) and request.get("op") == "muse_name":
+                    reply = self._local_muse_name()
+                else:
+                    reply = await self._local_request(line)
         except Exception as exc:
             reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         writer.write(json.dumps(reply).encode() + b"\n")
@@ -403,6 +459,12 @@ class Service:
             pending = [task for task in tasks + closing if not task.done()]
             if pending:
                 await asyncio.wait(pending, timeout=CLEANUP_S)
+
+    def _local_muse_name(self) -> dict:
+        session = self._current
+        if session is None or session.registered_at is None:
+            return {"ok": False, "error": "not connected to the Muse"}
+        return {"ok": True, "muse_name": session.muse_name}
 
     async def _local_request(self, line: bytes) -> dict:
         request = json.loads(line)
@@ -723,4 +785,6 @@ def run_service(identity: Identity, executor: Executor, sdk_token: str | None = 
         finally:
             server.close()
 
-    asyncio.run(main())
+    reaper.start_child_reaper()
+    with error_report.watch_run(__version__):
+        asyncio.run(main())

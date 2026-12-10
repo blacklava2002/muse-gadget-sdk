@@ -1,3 +1,19 @@
+<!--
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # StopWatch control validation
 
 Device framebuffer captures for the icon-only StopWatch controls, with USB at the bottom:
@@ -5,6 +21,8 @@ Device framebuffer captures for the icon-only StopWatch controls, with USB at th
 - Top-right blue key: microphone / PTT and pairing confirmation.
 - Top-left yellow key: speaker toggle, with sound-wave and muted icons.
 - Bottom-left red key: power / screen sleep-wake and hold-to-shutdown.
+
+That is the Wi-Fi build. With live calls and on the Muse Gadgets BLE builds the yellow key talks and the blue key is the speaker, and the mic and speaker icons swap sides and colors with them.
 
 The icons remain beside the physical keys on the face and reply layouts. Settings hides them so they do not cover controls. Status/name text is inside the round display's safe chord.
 

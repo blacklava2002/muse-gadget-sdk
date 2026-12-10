@@ -282,8 +282,9 @@ def test_video_call_signals_over_noise_and_streams_media(tmp_path):
     assert paths == [("GET", "/voice/calls/media-endpoint"), ("POST", "/voice/calls/join"),
                      ("POST", "/voice/end-call")]
     join = session.requests[1][2]
-    assert (join["call_media_type"], join["device"], join["device_id"], join["thread_id"]) == (
-        "video", "mcu-wearable", "device-1", THREAD)
+    assert "device" not in join  # no device class, as in voice calls (#344)
+    assert (join["call_media_type"], join["device_id"], join["thread_id"]) == (
+        "video", "device-1", THREAD)
     assert session.requests[2][2]["call_id"] == join["call_id"]
     assert video.units == [START_CODE + SPS + START_CODE + PPS + START_CODE + IDR]
     assert call.summary()["size"] == "448x768"
@@ -748,7 +749,7 @@ def test_queued_wake_word_capture_is_paced_not_burst():
             return self.frames.pop(0)
 
     async def scenario():
-        call = VideoCall(None, device_id="homelink-synthetic", video_output=None)
+        call = VideoCall(None, device_id="gadget-synthetic", video_output=None)
         call.media = Media()
         frame = b"\0" * 1920   # 40 ms at 24 kHz
         task = asyncio.create_task(call._input(Queued([frame] * 25), realtime=True))   # 1 s queued

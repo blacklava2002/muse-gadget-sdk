@@ -16,9 +16,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 STATE_DIR_ENV = "MUSEGADGET_STATE_DIR"
@@ -29,18 +33,31 @@ IDENTITY_FILE = "identity.json"
 PAIRING_FILE = "pairing.json"
 SDK_TOKEN_ENV = "MUSEGADGET_SDK_TOKEN"
 SDK_TOKEN_FILE = "sdk_token"
-# "1": new pairings offer gadget- node ids (identity.py). Off by default; turn
-# it on for development.
-GADGET_NODE_ID_ENV = "MUSEGADGET_GADGET_NODE_ID"
+ERROR_REPORT_FILE = "error_report.json"
+OWNER_LOCK_FILE = ".owner.lock"
+# Written when this package makes the state directory: unpairing sweeps only a directory that's the default one or
+# carries it, never one MUSEGADGET_STATE_DIR points at that holds other things.
+OWNED_MARK_FILE = ".musegadget-state"
+# What unpairing keeps in the state directory: the device's identity, its maker's SDK token, the run record
+# error_report.py keeps while the service runs, the lock that orders pairing and unpairing (owner_lock()), and the
+# command guard example's ledger where its earlier versions kept it (an upgraded device keeps its chain). Everything
+# else there is the owner's and goes (forget_owner()), so a file added later goes too.
+KEEP_FILES = (IDENTITY_FILE, SDK_TOKEN_FILE, ERROR_REPORT_FILE, OWNER_LOCK_FILE, OWNED_MARK_FILE, "guard-ledger.jsonl")
+# "1": pairing and the saved pairing take any server host (server_hosts.py).
+# Off by default; turn it on only for development.
+CUSTOM_SERVER_HOSTS_ENV = "MUSEGADGET_CUSTOM_SERVER_HOSTS"
 COMMANDS_DIR_ENV = "MUSEGADGET_COMMANDS_DIR"
 DEFAULT_COMMANDS_DIR = Path("/etc/musegadget/commands.d")
 # mgst_ plus 43 canonical base64url characters, as issued by gadgets.muse.ai.
 _SDK_TOKEN = re.compile(r"mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
+# A node id as a pairing stores it (identity.py).
+NODE_ID_RE = re.compile(r"[a-z]+-[0-9a-f]{6}")
+NO_NODE_ID = "Saved pairing has no node id (it was made by an earlier version)."
 
 
-def gadget_node_ids() -> bool:
-    """Whether a new pairing offers a gadget- node id (GADGET_NODE_ID_ENV)."""
-    return os.environ.get(GADGET_NODE_ID_ENV) == "1"
+def custom_server_hosts() -> bool:
+    """Whether any server host is accepted (CUSTOM_SERVER_HOSTS_ENV), for development."""
+    return os.environ.get(CUSTOM_SERVER_HOSTS_ENV) == "1"
 
 
 def state_dir() -> Path:
@@ -77,8 +94,19 @@ def sdk_token(directory: Path | None = None) -> str | None:
 
 
 def sdk_token_hint(token: str | None) -> str:
-    """The part of an SDK token gadgets.muse.ai shows, or "none" without a token."""
+    """The part of an SDK token gadgets.muse.ai shows, or "none" without a token.
+    Kept in the root-only pairing file to tell which token pairing used; never
+    printed or logged (sdk_token_fingerprint is what output shows)."""
     return token[:12] if token else "none"
+
+
+def sdk_token_fingerprint(token: str | None) -> str:
+    """What output may show of an SDK token: "none", or its length and a SHA-256
+    prefix ("48 chars, sha256 1a2b3c4d"), never any of its characters (as the
+    ESP32 firmware logs it)."""
+    if not token:
+        return "none"
+    return f"{len(token)} chars, sha256 {hashlib.sha256(token.encode()).hexdigest()[:8]}"
 
 
 def load_json(name: str, directory: Path | None = None) -> dict | None:
@@ -105,6 +133,11 @@ def pairing_problem(saved: object) -> str | None:
     stamp = saved.get("access_token_saved_at", 0)
     if type(stamp) not in (int, float) or not 0 <= stamp < float("inf"):
         return "Saved pairing has an invalid token timestamp."
+    # The id its tokens were issued for, stored with them since pairings
+    # stored it (identity.py). One made before has tokens for another id.
+    node_id = saved.get("node_id")
+    if not isinstance(node_id, str) or not NODE_ID_RE.fullmatch(node_id):
+        return NO_NODE_ID
     return None
 
 
@@ -114,7 +147,7 @@ def save_json(name: str, data: dict, directory: Path | None = None) -> None:
     A crash leaves either the old file or the new one, never a partial file.
     """
     directory = directory or state_dir()
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _make_dir(directory)
     path = directory / name
     tmp = path.with_suffix(path.suffix + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -123,6 +156,83 @@ def save_json(name: str, data: dict, directory: Path | None = None) -> None:
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+def _make_dir(directory: Path) -> None:
+    """The state directory, made (and marked as this package's) if it isn't there yet."""
+    if directory.is_dir():
+        return
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (directory / OWNED_MARK_FILE).touch(mode=0o600)
+
+
+def _owned(directory: Path) -> bool:
+    """Whether unpairing may sweep the directory: the default one, or one this package made."""
+    try:
+        default = directory.resolve() == DEFAULT_STATE_DIR.resolve()
+    except OSError:
+        default = False
+    return default or (directory / OWNED_MARK_FILE).exists()
+
+
+@contextlib.contextmanager
+def owner_lock(directory: Path | None = None):
+    """Held while a pairing is saved or its owner forgotten, by every process: one never runs inside the other."""
+    directory = directory or state_dir()
+    _make_dir(directory)
+    fd = os.open(directory / OWNER_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)   # and with it the lock
+
+
+def forget_owner(directory: Path | None = None, *, pairing: dict | None = None) -> bool:
+    """Unpair: remove everything in the state directory but KEEP_FILES, the pairing and whatever else the owner left.
+
+    `pairing`: only the owner of that one; paired again meanwhile, the new owner's state stays (False). The pairing
+    goes last: cut short, the device is still paired, so the next unpair (the user's, or the Muse's when the device
+    connects) finishes it. A directory this package didn't make (a MUSEGADGET_STATE_DIR pointed at another) gives up
+    only the pairing."""
+    directory = directory or state_dir()
+    if not directory.is_dir():
+        return True
+    with owner_lock(directory):
+        if pairing is not None and load_json(PAIRING_FILE, directory) != pairing:
+            return False
+        if _owned(directory):
+            _forget_owner_locked(directory)
+        else:
+            delete_json(PAIRING_FILE, directory)
+    return True
+
+
+def save_pairing(record: dict, directory: Path | None = None) -> None:
+    """A new pairing, first or forced over another: it starts from the device's files alone (KEEP_FILES), as an
+    unpair leaves them, so nothing an earlier owner or a hand-set gadget left reaches the new owner."""
+    directory = directory or state_dir()
+    with owner_lock(directory):
+        if _owned(directory):
+            _forget_owner_locked(directory, keep_pairing=True)   # replaced in one step below, never lost first
+        save_json(PAIRING_FILE, record, directory)
+
+
+def _forget_owner_locked(directory: Path, keep_pairing: bool = False) -> None:
+    try:
+        entries = sorted(directory.iterdir(), key=lambda p: p.name == PAIRING_FILE)
+    except FileNotFoundError:
+        return
+    for path in entries:
+        if path.name in KEEP_FILES or (keep_pairing and path.name == PAIRING_FILE):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
 
 
 def delete_json(name: str, directory: Path | None = None) -> None:

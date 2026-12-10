@@ -17,7 +17,8 @@ limitations under the License.
 
 A speaker-and-microphone device for talking to Muse, with no screen: a Home
 Assistant Voice Preview Edition, a Seeed reSpeaker Lite or a Seeed reSpeaker
-XVF3800 running the Muse Gadget SDK firmware. Muse uses it through the commands it lists.
+XVF3800 running the Muse Gadget SDK firmware. Muse uses it through the
+commands it lists.
 
 ## What it can do
 
@@ -35,8 +36,7 @@ XVF3800 running the Muse Gadget SDK firmware. Muse uses it through the commands 
 
 ## Status light
 
-The LED ring (Voice PE) or RGB LED (reSpeaker Lite). The reSpeaker XVF3800
-shows no state: its ring isn't a status light, so check the Muse app.
+The LED ring (Voice PE and reSpeaker XVF3800) or RGB LED (reSpeaker Lite).
 
 | Colour | Meaning |
 |---|---|

@@ -53,6 +53,7 @@
 #include "muse_audio.h"
 #include "muse_board.h"
 #include "muse_imu.h"
+#include "muse_lvgl_hold.h"   /* every pause bounded (muse_lvgl_hold.h) */
 #include "muse_lcd_bands.h"
 #include "muse_mem.h"
 #include "muse_pmu.h"

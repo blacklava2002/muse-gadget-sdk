@@ -1,9 +1,24 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 /* Exercise the production reader against a little-endian I2C register file. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "boards/waveshare_s3_185b_power.h"
+#include "boards/bq27220_power.h"
 
 struct fake_i2c_dev { int unused; };
 static struct fake_i2c_dev gauge;
@@ -45,7 +60,7 @@ int main(void)
         words[0x2c] = soc;
         words[0x0c] = current;
         reads = 0;
-        esp_err_t err = waveshare_185b_read_power(attached ? &gauge : NULL, usb, &out);
+        esp_err_t err = muse_bq27220_read_power(attached ? &gauge : NULL, usb, &out);
         printf("%d %d %d %d %d %d\n", err, out.battery_pct, out.battery_mv,
                out.charging, out.usb, reads);
     }

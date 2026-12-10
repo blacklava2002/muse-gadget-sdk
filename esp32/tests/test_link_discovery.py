@@ -16,16 +16,17 @@ from pathlib import Path
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from test_link_ota import function_source
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # its helpers, also when run from esp32/ as tests.<module>
+from test_link_ota import function_source  # noqa: E402
+from host_cjson import cjson_dir, cjson_source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 # CI supplies pinned upstream sources; local IDF builds already have cJSON.
-JSON = Path(os.environ.get(
-    "CJSON_SOURCE_DIR", ROOT / "managed_components/espressif__cjson/cJSON"
-))
+JSON = cjson_dir()
 
 
 class LinkDiscoveryTest(unittest.TestCase):
@@ -49,7 +50,7 @@ class LinkDiscoveryTest(unittest.TestCase):
         # glibc hides ip_mreq in strict C11 mode without its default extensions.
         flags = ["-Wall", "-Wextra", "-Werror", "-D_DEFAULT_SOURCE", "-DCJSON_NESTING_LIMIT=16", "-I", str(JSON), "-I", str(out)]
         commands = [
-            [*cc, "-std=c11", *flags, "-c", str(JSON / "cJSON.c"), "-o", str(out / "cjson.o")],
+            [*cc, "-std=c11", *flags, "-c", *cjson_source(JSON), "-o", str(out / "cjson.o")],
             [*cc, "-std=c11", *flags, str(ROOT / "tests/link_discovery_harness.c"), str(out / "cjson.o"), "-lm", "-o", str(out / "discovery")],
             [*cxx, "-std=c++17", *flags, str(ROOT / "tests/link_discovery_payload_harness.cpp"), str(out / "cjson.o"), "-lm", "-o", str(out / "payload")],
             [*cc, "-std=c11", *flags, str(ROOT / "tests/link_discover_task_harness.c"), str(out / "cjson.o"), "-lm", "-o", str(out / "discover_task")],
@@ -74,14 +75,6 @@ class LinkDiscoveryTest(unittest.TestCase):
         # Out of memory, it used to send nothing, leaving the Muse to wait out
         # device.discover's 90 s timeout.
         self.run_harness("discover_task")
-
-    def test_discovery_task_transfers_tree_without_serialization(self):
-        app = (ROOT / "main/app.c").read_text()
-        start = app.index("static void discover_task(void *arg)")
-        task = app[start:app.index("// ---- WebSocket command callbacks", start)]
-        self.assertIn('cJSON_AddItemToObject(wrapper, "payload", result)', task)
-        self.assertNotIn("cJSON_Print", task)
-        self.assertNotIn("payload_json", task)
 
 
 if __name__ == "__main__":

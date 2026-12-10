@@ -93,6 +93,22 @@ void muse_hatch_turn_cancel(void);
  * like any reply. A press that starts a turn drops it (muse_hatch_push_drop). */
 bool muse_hatch_push_take(void);
 void muse_hatch_push_drop(void);
+/*
+ * Photo with voice notes (CONFIG_MUSE_PHOTO_NOTES): sends a photo with a
+ * voice note being recorded. Once the note's audio has gone, the photo
+ * follows as an image item in the same request, so Muse gets them as one
+ * message. `note` is muse_chat_note_id() from when the note started.
+ * `jpeg_base64` is a malloc'd base64 JPEG of up to MUSE_CHAT_PHOTO_MAX bytes;
+ * this takes ownership and frees it in every case, as soon as it has gone up
+ * or been dropped. Call it before muse_hatch_turn_end(): a photo for a note
+ * whose end has gone, or that was cancelled or followed by another press, is
+ * dropped. False if it can't be queued (not a base64 JPEG, too large, or no
+ * voice session).
+ */
+#define MUSE_CHAT_PHOTO_MAX (256u * 1024u)
+bool muse_chat_attach_jpeg(char *jpeg_base64, size_t len, uint32_t note);
+/* The note muse_hatch_turn_begin() just started (voice task). */
+uint32_t muse_chat_note_id(void);
 
 typedef enum {
     MUSE_HATCH_EV_NONE,
@@ -106,6 +122,21 @@ typedef enum {
 
 /* Non-blocking; copies the event's text. Events of cancelled turns are dropped. */
 muse_hatch_ev_t muse_hatch_turn_event(char *text, size_t cap);
+
+/* What a voice note's failed turn means for the note (CONFIG_MUSE_RESEND_NOTES). */
+typedef enum {
+    MUSE_CHAT_FAIL_NONE,      /* no failure reported */
+    MUSE_CHAT_FAIL_RETRY,     /* Muse never had all of it: worth sending again */
+    MUSE_CHAT_FAIL_REFUSED,   /* Muse answered that it won't take it */
+    MUSE_CHAT_FAIL_UNKNOWN,   /* all of it went up, unacknowledged: Muse may have it */
+} muse_chat_fail_t;
+
+/*
+ * The failure that the last MUSE_HATCH_EV_ERROR muse_hatch_turn_event()
+ * returned since muse_hatch_turn_begin() reported, or MUSE_CHAT_FAIL_NONE
+ * (CONFIG_MUSE_RESEND_NOTES only). Voice task only.
+ */
+muse_chat_fail_t muse_chat_turn_failure(void);
 
 /*
  * For the voice task, while idle. True once a reply has come for a request
@@ -168,6 +199,11 @@ size_t muse_hatch_turn_audio_wait(const int16_t *pcm, size_t frames, int wait_ms
  * press ends a typed turn; a typed turn is refused while a voice turn runs.
  */
 void muse_hatch_text_turn(char *text);
+#if CONFIG_MUSE_BOARD_WXM_WG1200
+/* As muse_hatch_text_turn, and also drives the on-screen THINKING/SPEAKING
+ * avatar and paged reply captions on the WG1200 touchscreen. */
+void muse_chat_ui_text_turn(char *text);
+#endif
 void muse_hatch_text_cancel(void);
 
 /*
