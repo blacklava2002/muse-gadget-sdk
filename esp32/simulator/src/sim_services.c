@@ -203,6 +203,16 @@ bool muse_settings_always_on(void)
     return false;
 }
 
+void muse_settings_set_always_on(bool on)
+{
+    (void)on;
+}
+
+/* All messages: on, as on a fresh board. */
+static bool s_pushes_on = true;
+bool muse_settings_pushes_on(void) { return s_pushes_on; }
+void muse_settings_set_pushes_on(bool on) { s_pushes_on = on; }
+
 void muse_settings_set_speaker_on_by(bool on, muse_vol_by_t by)
 {
     sim_services_set_speaker(on);

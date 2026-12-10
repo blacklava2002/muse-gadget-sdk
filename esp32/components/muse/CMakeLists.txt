@@ -192,6 +192,7 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "avatar/muse_pixel.c")
     else()
         list(APPEND srcs "../../avatar/muse_pixel.c")
+        list(APPEND srcs "muse_avatar_switch_default.c")   # the stock avatar has no switcher of its own
         if(NOT CONFIG_MUSE_GADGET_BLE_AUDIO)
             # Its rings' angle slots (1 KB of internal RAM) only with BLE gadget audio: the same pixels without.
             set_source_files_properties("../../avatar/muse_pixel.c" PROPERTIES COMPILE_DEFINITIONS

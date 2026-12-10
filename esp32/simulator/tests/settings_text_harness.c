@@ -106,6 +106,12 @@ size_t muse_settings_hatch_token_len(void) { return 0; }
 muse_power_t muse_state_power(void) { return (muse_power_t){.battery_pct=-1}; }
 void muse_battery_read(muse_battery_t *out) { *out = (muse_battery_t){0}; }
 bool muse_battery_drain(const muse_battery_t *b, int *rate, int *hours) { (void)b; (void)rate; (void)hours; return false; }
+bool muse_battery_eta(int pct_now, int *mins) { (void)pct_now; (void)mins; return false; }
+bool muse_settings_pushes_on(void) { return true; }
+void muse_settings_set_pushes_on(bool v) { (void)v; abort(); }
+const char *const muse_avatar_names[MUSE_AVATAR_COUNT] = { "Muse", "Martha", "Bun", "Kitty", "Robot" };
+int muse_pixel_avatar(void) { return 0; }
+void muse_pixel_set_avatar(int idx) { (void)idx; abort(); }
 void muse_wifi_apply(void) { abort(); }
 void muse_wifi_forget(const char *ssid) { (void)ssid; abort(); }
 int muse_wifi_saved(muse_wifi_saved_t *out, int max)

@@ -207,7 +207,8 @@ file(GLOB MUSE_SIM_CUSTOM_AVATAR CONFIGURE_DEPENDS
 if(MUSE_SIM_CUSTOM_AVATAR)
     set(MUSE_SIM_AVATAR_SOURCE "${MUSE_COMPONENT_DIR}/avatar/muse_pixel.c")
 else()
-    set(MUSE_SIM_AVATAR_SOURCE "${MUSE_COMPONENT_DIR}/../../avatar/muse_pixel.c")
+    set(MUSE_SIM_AVATAR_SOURCE "${MUSE_COMPONENT_DIR}/../../avatar/muse_pixel.c"
+                               "${MUSE_COMPONENT_DIR}/muse_avatar_switch_default.c")
 endif()
 
 # Every board's type set (muse_type.c), and the vendored haptics core takes this
