@@ -2670,6 +2670,18 @@ static void on_chat_ack(stream_t *s)
 
 /* ---- Turn: speech ---- */
 
+/* Builds without Muse's own session (the Voice PE path) have no ElevenLabs
+ * settings: an empty key keeps replies as text there. */
+#ifndef CONFIG_MUSE_ELEVENLABS_API_KEY
+#define CONFIG_MUSE_ELEVENLABS_API_KEY ""
+#endif
+#ifndef CONFIG_MUSE_ELEVENLABS_VOICE_ID
+#define CONFIG_MUSE_ELEVENLABS_VOICE_ID ""
+#endif
+#ifndef CONFIG_MUSE_ELEVENLABS_MODEL
+#define CONFIG_MUSE_ELEVENLABS_MODEL ""
+#endif
+
 /*
  * ElevenLabs text-to-speech (CONFIG_MUSE_ELEVENLABS_API_KEY). One fetch at a
  * time runs on its own task, over HTTPS to the internet rather than the VM
