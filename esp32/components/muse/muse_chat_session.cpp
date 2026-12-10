@@ -1889,8 +1889,6 @@ static bool was_shown(const char *id)
     return false;
 }
 
-static bool turn_start(uint32_t gen, bool text);
-
 static void push_begin(const char *id)
 {
     if (!muse_settings_pushes_on()) {
