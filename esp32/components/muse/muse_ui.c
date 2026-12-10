@@ -949,7 +949,6 @@ static void invalidate_muse(void)
         lv_obj_invalidate(s_canvas);
         return;
     }
-    int size = (int)s_muse_src.header.w;
     static lv_area_t r[MUSE_PX_H];   /* in cells; the LVGL task is its only user */
     int n = 0;
     for (int cy = 0; cy < MUSE_PX_H; cy++) {
