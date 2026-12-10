@@ -20,7 +20,7 @@ The Linux SDK (`linux/`) and the skills (`skills/`) are unchanged.
 | 8 | Display freeze fix | Fix (from upstream PR #34) | — | `boards/muse_lcd_bands.c` |
 | 9 | Watchdogs back on | Robustness | On (these boards) | the three overlays |
 | 10 | Cross-signed TLS chains | Fix for #4 | On (these boards) | the three overlays |
-| 11 | Secrets outside git | Tooling | — | `secrets/`, `tools/muse/secrets.py`, `tools/muse/board.sh`, `.gitignore` |
+| 11 | Secrets outside git | Tooling | — | `secrets/`, `tools/muse/build_secrets.py`, `tools/muse/board.sh`, `.gitignore` |
 | 12 | Claude Code support | Tooling | — | `CLAUDE.md`, `.claude/skills/flash-muse-board/` |
 | 13 | Avatar reactions: dizzy when shaken, sleepy with a snore, waking | Feature | On (shake: boards with a QMI8658) | `muse_imu.*`, `muse_state.*`, `muse_input.c`, `muse_voice.*`, `muse_ui.c`, `muse_pixel.h`, the three board files |
 | 14 | Tickle: rub or tap Muse's face quickly and it giggles | Feature | On (touch boards) | `muse_ui.c`, `muse_state.*`, `muse_pixel.h` |
@@ -165,9 +165,10 @@ that uses `muse_lcd_bands`.
 - **`secrets/`.** It is gitignored, except for its README and the `*.example`
   templates. It holds `muse_sdk_token`, `elevenlabs_api_key` and
   `elevenlabs_voice_id`.
-- **`tools/muse/secrets.py`.** It writes them into a build's generated
+- **`tools/muse/build_secrets.py`.** It writes them into a build's generated
   `sdkconfig`, from the environment or from the files. It prints only which
-  ones it set.
+  ones it set. It isn't called `secrets.py`, because that name would hide
+  Python's own `secrets` module from the other tools in `tools/muse/`.
 - **`board.sh build`.** It calls the script before every build.
 
 ## 12. Claude Code support

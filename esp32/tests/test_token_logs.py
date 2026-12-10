@@ -106,6 +106,8 @@ class TokenLogsTest(unittest.TestCase):
                 project = Path(tmp) / "esp32"
                 (project / helper).parent.mkdir(parents=True)
                 shutil.copy2(ROOT / helper, project / helper)
+                if helper == "tools/muse/board.sh":   # it fills the sdkconfig's secrets first
+                    shutil.copy2(ROOT / "tools/muse/build_secrets.py", project / "tools/muse/build_secrets.py")
                 old = project / build
                 old.mkdir(mode=0o755)
                 (old / "sdkconfig").write_text("CONFIG_GADGET_SDK_TOKEN=\"\"\n")

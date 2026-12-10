@@ -15,7 +15,7 @@
 
 """Puts the build's secrets into a generated sdkconfig, never into git.
 
-    tools/muse/secrets.py BUILD_DIR/sdkconfig
+    tools/muse/build_secrets.py BUILD_DIR/sdkconfig
 
 Each secret comes from an environment variable or, failing that, a one-line
 file in the repository's secrets/ directory (gitignored; see

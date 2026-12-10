@@ -15,7 +15,7 @@ chmod 600 secrets/*
 ```
 
 `esp32/tools/muse/board.sh build <board>` copies them into that build's
-generated `sdkconfig` through `esp32/tools/muse/secrets.py`. Environment
+generated `sdkconfig` through `esp32/tools/muse/build_secrets.py`. Environment
 variables (`MUSE_SDK_TOKEN`, `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`) win
 over the files, which suits CI.
 
