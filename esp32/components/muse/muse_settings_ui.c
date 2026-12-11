@@ -242,6 +242,7 @@ static lv_obj_t *s_appearance,*s_appearance_mode,*s_home_appearance,*s_appearanc
 #endif
 static lv_obj_t *s_home, *s_wifi, *s_hatch, *s_ble, *s_sound, *s_sleep, *s_battery, *s_power, *s_text;
 static lv_obj_t *s_look;   /* Avatar: which character is on the face (muse_avatar_switch.h) */
+static lv_obj_t *s_voicep;   /* Voice: which ElevenLabs voice speaks */
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static lv_obj_t *s_weather, *s_weatherxm;
 #endif
@@ -273,7 +274,7 @@ static bool s_going_back;
 
 /* Home values. */
 static lv_obj_t *s_home_wifi, *s_home_hatch, *s_home_ble, *s_home_sound, *s_home_sleep, *s_home_battery, *s_about;
-static lv_obj_t *s_home_pushes, *s_home_look;
+static lv_obj_t *s_home_pushes, *s_home_look, *s_home_voice;
 static lv_obj_t *s_home_talk, *s_home_about, *s_home_power, *s_home_dev, *s_home_pass, *s_home_pass_val;
 static lv_obj_t *s_home_restart;
 static lv_obj_t *s_home_face;   /* Watch face */
@@ -962,7 +963,7 @@ static void drop(lv_obj_t *p)
     forget_controls(p);   /* the bench's named controls never point into a freed page */
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
-                                 &s_facep, &s_proxy,
+                                 &s_facep, &s_proxy, &s_voicep,
 #if CONFIG_MUSE_UI_THEME
                                  &s_appearance,
 #endif
@@ -989,7 +990,7 @@ static void drop_all_but(lv_obj_t *keep)
 {
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
-                                 &s_facep, &s_proxy,
+                                 &s_facep, &s_proxy, &s_voicep,
 #if CONFIG_MUSE_UI_THEME
                                  &s_appearance,
 #endif
@@ -2720,6 +2721,46 @@ static void tick_look(void)
     }
 }
 
+/* ---------- Voice ---------- */
+
+static lv_obj_t *s_voice_checks[16];
+
+static void tick_voice(void);
+
+static void on_voice_choice(lv_event_t *e)
+{
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    muse_settings_set_voice(idx);
+    tick_voice();
+    /* The tap both picks and auditions: a short line in the new voice. */
+    char phrase[64];
+    snprintf(phrase, sizeof(phrase), "Hello, this is %s.", muse_settings_voice_name(idx));
+    muse_chat_speak_preview(phrase);
+}
+
+static void build_voice_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_voicep = page(tile, "Voice", true, &list);
+    note(list, "Who speaks my replies:");
+    int n = muse_settings_voice_count();
+    for (int i = 0; i < n; i++) {
+        row(list, NULL, muse_settings_voice_name(i), &s_voice_checks[i], on_voice_choice,
+            (void *)(intptr_t)i);
+        muse_theme_set_style_text_color(s_voice_checks[i], lv_color_hex(COLOR_ACCENT), 0);
+    }
+    note(list, "Tap a voice to hear it and make it mine. The preview needs Wi-Fi.");
+}
+
+static void tick_voice(void)
+{
+    int cur = muse_settings_voice();
+    int n = muse_settings_voice_count();
+    for (int i = 0; i < n; i++) {
+        set_text(s_voice_checks[i], i == cur ? LV_SYMBOL_OK : "");
+    }
+}
+
 /* Off (the default): only replies to the talk button are played, and the
  * connection may close when idle, which saves battery. */
 static void on_pushes_sw(lv_event_t *e)
@@ -3631,6 +3672,7 @@ static const page_t SLEEP = { &s_sleep, build_sleep_page, NULL };
 static const page_t FACE = { &s_facep, build_face_page, NULL };
 static const page_t BATTERY = { &s_battery, build_battery_page, NULL };
 static const page_t LOOK = { &s_look, build_look_page, NULL };
+static const page_t VOICE = { &s_voicep, build_voice_page, NULL };
 static const page_t TALK = { &s_talk, build_talk_page, NULL };
 static const page_t ABOUT = { &s_aboutp, build_about_page, NULL };
 #if CONFIG_MUSE_BOARD_WXM_WG1200
@@ -3705,6 +3747,7 @@ static void build_home(lv_obj_t *tile)
     lv_obj_set_flag(s_home_face, LV_OBJ_FLAG_HIDDEN, !muse_link_face_available());
     icon_row(list, MUSE_ICON_DISPLAY, "Display", &s_home_sleep, on_nav, (void *)&SLEEP);
     row(list, LV_SYMBOL_EYE_OPEN, "Avatar", &s_home_look, on_nav, (void *)&LOOK);
+    row(list, LV_SYMBOL_AUDIO, "Voice", &s_home_voice, on_nav, (void *)&VOICE);
 #if CONFIG_MUSE_UI_THEME
     row(list, LV_SYMBOL_IMAGE, "Appearance", &s_home_appearance, on_nav, (void *)&APPEARANCE);
 #endif
@@ -3756,6 +3799,7 @@ static void build_home(lv_obj_t *tile)
 static void tick_home(void)
 {
     set_text(s_home_look, muse_avatar_names[muse_pixel_avatar()]);
+    set_text(s_home_voice, muse_settings_voice_name(muse_settings_voice()));
     bool pushes = muse_settings_pushes_on();   /* also set over Bluetooth */
     if (pushes != lv_obj_has_state(s_home_pushes, LV_STATE_CHECKED)) {
         lv_obj_set_state(s_home_pushes, LV_STATE_CHECKED, pushes);
@@ -4004,6 +4048,8 @@ void muse_settings_ui_tick(bool visible)
         tick_battery();
     } else if (s_current == s_look) {
         tick_look();
+    } else if (s_current == s_voicep) {
+        tick_voice();
     } else if (s_current == s_talk) {
         tick_talk();
     } else if (s_current == s_aboutp) {

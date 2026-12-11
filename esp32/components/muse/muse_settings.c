@@ -49,6 +49,7 @@ static struct {
     uint16_t sleep_s;
     bool always_on;
     uint8_t avatar;
+    uint8_t voice;
     bool sleep_charged;   /* Display > Sleep when charged: true = Always (the default), false = Never */
     uint8_t talk;       /* muse_talk_mode_t */
     bool haptics;       /* the motor's buzz at the talk threshold */
@@ -230,6 +231,10 @@ esp_err_t muse_settings_init(void)
     if (s.avatar >= 5) {
         s.avatar = 0;
     }
+    load_u8("voice", &s.voice);
+    if (s.voice >= 6) {   /* MUSE_VOICES count, asserted at the table */
+        s.voice = 0;
+    }
     if (nvs_get_u8(s_nvs, "sleep_chg", &b) == ESP_OK) {
         s.sleep_charged = b != 0;
     }
@@ -357,6 +362,36 @@ int muse_settings_brightness(void) { return s.brightness; }
 int muse_settings_sleep_s(void) { return s.sleep_s; }
 bool muse_settings_always_on(void) { return s.always_on; }
 int muse_settings_avatar(void) { return s.avatar; }
+
+/* The gadget's ElevenLabs voices, by display name. All six were verified
+ * against the account key with the build's speech model (Dec 10, 2026).
+ * Entry 0 matches CONFIG_MUSE_ELEVENLABS_VOICE_ID, the pre-picker voice. */
+static const struct { const char *name; const char *id; } MUSE_VOICES[] = {
+    { "Sarah",  "EXAVITQu4vr4xnSDxMaL" },
+    { "Rachel", "21m00Tcm4TlvDq8ikWAM" },
+    { "Adam",   "pNInz6obpgDQGcFmaJgB" },
+    { "Elli",   "MF3mGyEYCl7XYWbV9V6O" },
+    { "Josh",   "TxGEqnHWrfWFTfGW9XjX" },
+    { "Antoni", "ErXwobaYiN019PkySvjV" },
+};
+_Static_assert(sizeof(MUSE_VOICES) / sizeof(MUSE_VOICES[0]) == 6,
+               "the voice clamp in muse_settings_init names this count");
+
+int muse_settings_voice(void) { return s.voice; }
+int muse_settings_voice_count(void) { return (int)(sizeof(MUSE_VOICES) / sizeof(MUSE_VOICES[0])); }
+
+const char *muse_settings_voice_name(int idx)
+{
+    if (idx < 0 || idx >= muse_settings_voice_count()) {
+        idx = 0;
+    }
+    return MUSE_VOICES[idx].name;
+}
+
+const char *muse_settings_voice_id(void)
+{
+    return MUSE_VOICES[s.voice].id;
+}
 bool muse_settings_sleep_when_charged(void) { return s.sleep_charged; }
 muse_talk_mode_t muse_settings_talk_mode(void) { return (muse_talk_mode_t)s.talk; }
 bool muse_settings_haptics(void) { return s.haptics; }
@@ -632,6 +667,12 @@ void muse_settings_set_avatar(int idx)
 {
     s.avatar = (idx >= 0 && idx < 5) ? idx : 0;
     save_u8("avatar", s.avatar);   /* the switcher polls it */
+}
+
+void muse_settings_set_voice(int idx)
+{
+    s.voice = (idx >= 0 && idx < muse_settings_voice_count()) ? idx : 0;
+    save_u8("voice", s.voice);   /* the speech fetch reads it per reply */
 }
 
 /* Device-local (no protocol field), so no listener hears it. */

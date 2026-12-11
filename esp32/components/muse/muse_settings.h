@@ -122,6 +122,13 @@ int muse_settings_sleep_s(void);        /* 0 = never */
 bool muse_settings_always_on(void);
 /* Which avatar the switcher shows (index into muse_avatar_names). */
 int muse_settings_avatar(void);
+/* Which ElevenLabs voice speaks the replies (index into the voice table
+ * in muse_settings.c). Entry 0 is the build's configured voice. */
+int muse_settings_voice(void);
+void muse_settings_set_voice(int idx);
+int muse_settings_voice_count(void);
+const char *muse_settings_voice_name(int idx);
+const char *muse_settings_voice_id(void);
 #if CONFIG_MUSE_MOTION_GESTURES
 bool muse_settings_lift_wake(void);
 bool muse_settings_face_down_quiet(void);

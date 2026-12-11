@@ -2725,7 +2725,7 @@ static bool tts_fetch(const tts_job_t &j)
 {
     char url[TTS_URL_MAX];
     snprintf(url, sizeof(url), "https://api.elevenlabs.io/v1/text-to-speech/%s/stream?output_format=mp3_22050_32",
-             CONFIG_MUSE_ELEVENLABS_VOICE_ID);
+             muse_settings_voice_id());
     cJSON *req = cJSON_CreateObject();
     cJSON_AddStringToObject(req, "text", j.text);
     cJSON_AddStringToObject(req, "model_id", CONFIG_MUSE_ELEVENLABS_MODEL);
@@ -2828,6 +2828,16 @@ static void tts_cancel(void)
 {
     ++s_tts_job;
     s_tts_pending = false;
+}
+
+/* Speak a short line outside a reply turn (the Settings voice picker's
+ * tap-to-preview). Uses the currently selected voice. */
+bool muse_chat_speak_preview(const char *text)
+{
+    if (!text || !tts_enabled()) {
+        return false;
+    }
+    return tts_start(text);
 }
 
 #if CONFIG_MUSE_BOARD_WXM_WG1200
