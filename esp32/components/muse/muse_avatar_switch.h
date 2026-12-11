@@ -6,7 +6,7 @@
  * muse_settings under the "avatar" key.
  */
 
-#define MUSE_AVATAR_COUNT 5
+#define MUSE_AVATAR_COUNT 6
 
 /* Display names, in switcher order; index 0 is the default. */
 extern const char *const muse_avatar_names[MUSE_AVATAR_COUNT];

@@ -58,7 +58,7 @@ void muse_pass_init(muse_pass_t *p, const muse_pass_rec_t *rec, int64_t now_ms)
             p->dirty = true;
         }
         p->rec.reserved = 0;   /* unused: written as 0 from the next store on */
-        if (p->rec.lock > MUSE_PASS_LOCK_AFTER_5_MIN) p->rec.lock = MUSE_PASS_LOCK_SCREEN_OFF;
+        if (p->rec.lock > MUSE_PASS_LOCK_AFTER_1_HOUR) p->rec.lock = MUSE_PASS_LOCK_SCREEN_OFF;
         if (p->rec.wait_level >= MUSE_PASS_WAIT_LEVELS) p->rec.wait_level = MUSE_PASS_WAIT_LEVELS - 1;
         if (!p->rec.on) {
             p->rec.tries = p->rec.wait_level = 0;
@@ -98,9 +98,20 @@ bool muse_pass_screen_off(muse_pass_t *p, int64_t now_ms, bool busy)
     return false;
 }
 
+uint32_t muse_pass_after_ms(muse_pass_lock_t lock)
+{
+    switch (lock) {
+        case MUSE_PASS_LOCK_AFTER_1_MIN:  return 1 * 60 * 1000;
+        case MUSE_PASS_LOCK_AFTER_15_MIN: return 15 * 60 * 1000;
+        case MUSE_PASS_LOCK_AFTER_30_MIN: return 30 * 60 * 1000;
+        case MUSE_PASS_LOCK_AFTER_1_HOUR: return 60 * 60 * 1000;
+        default:                          return MUSE_PASS_AFTER_MS;   /* AFTER_5_MIN */
+    }
+}
+
 static bool after_lapsed(muse_pass_t *p, int64_t now_ms)
 {
-    if (p->after_due && p->rec.on && now_ms - p->dark_since_ms >= MUSE_PASS_AFTER_MS) {
+    if (p->after_due && p->rec.on && now_ms - p->dark_since_ms >= muse_pass_after_ms((muse_pass_lock_t)p->rec.lock)) {
         p->after_due = false;
         if (!p->locked) {
             p->locked = true;
@@ -126,7 +137,10 @@ bool muse_pass_tick(muse_pass_t *p, int64_t now_ms, uint32_t idle_ms, bool stays
     if (p->dark) {
         return after_lapsed(p, now_ms);
     }
-    if (stays_on && !busy && idle_ms >= MUSE_PASS_IDLE_MS) {
+    uint32_t idle_limit = p->rec.lock == MUSE_PASS_LOCK_SCREEN_OFF
+                              ? MUSE_PASS_IDLE_MS
+                              : muse_pass_after_ms((muse_pass_lock_t)p->rec.lock);
+    if (stays_on && !busy && idle_ms >= idle_limit) {
         p->locked = true;
         return true;
     }
@@ -244,7 +258,7 @@ void muse_pass_turn_off(muse_pass_t *p)
 
 void muse_pass_set_lock(muse_pass_t *p, muse_pass_lock_t lock)
 {
-    if (lock > MUSE_PASS_LOCK_AFTER_5_MIN || p->rec.lock == (uint8_t)lock) return;
+    if (lock > MUSE_PASS_LOCK_AFTER_1_HOUR || p->rec.lock == (uint8_t)lock) return;
     p->rec.lock = (uint8_t)lock;
     p->dirty = !p->unreadable;
 }

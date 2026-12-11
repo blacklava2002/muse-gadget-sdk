@@ -93,6 +93,10 @@ static bool s_was_locked;
 static bool s_face;
 
 /* The keypad. */
+
+/* Which digit each key position shows and enters: the identity unless the
+ * Scramble keypad setting is on, then a fresh shuffle on every open. */
+static uint8_t s_key_digit[10];
 static lv_obj_t *s_keys[10], *s_key_lbl[10], *s_trail, *s_prompt, *s_dots_box, *s_dots[MUSE_PASS_DIGITS];
 static lv_obj_t *s_del_icon, *s_del_lbl;
 static lv_point_precise_t s_trail_pts[TRAIL_MAX];
@@ -417,6 +421,17 @@ static void open_wait(void);
 
 static void build_keypad(void)
 {
+    for (int k = 0; k < 10; k++) {
+        s_key_digit[k] = (uint8_t)k;
+    }
+    if (muse_settings_pass_scramble()) {
+        for (int k = 9; k > 0; k--) {   /* Fisher-Yates */
+            int j = (int)(esp_random() % (uint32_t)(k + 1));
+            uint8_t t = s_key_digit[k];
+            s_key_digit[k] = s_key_digit[j];
+            s_key_digit[j] = t;
+        }
+    }
     lv_obj_t *p = new_screen();
     s_mode = S_KEYPAD;
     static const lv_event_code_t EV[] = { LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST };
@@ -453,7 +468,7 @@ static void build_keypad(void)
     lv_obj_remove_flag(s_trail, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_trail, LV_OBJ_FLAG_HIDDEN);
     for (int k = 0; k < 10; k++) {
-        char d[2] = { (char)('0' + k), 0 };
+        char d[2] = { (char)('0' + s_key_digit[k]), 0 };
         lv_obj_t *l = lv_label_create(p);
         lv_obj_set_style_text_font(l, s_f_digit, 0);
         lv_obj_set_style_text_color(l, lv_color_hex(COLOR_TEXT), 0);
@@ -617,7 +632,7 @@ static void take(const int *ev, int n)
                 return;
             }
         } else if (s_n < MUSE_PASS_DIGITS) {
-            s_entry[s_n++] = (char)('0' + ev[i]);
+            s_entry[s_n++] = (char)('0' + s_key_digit[ev[i]]);
             buzz(1);
             if (s_n == MUSE_PASS_DIGITS) {
                 s_busy = true;   /* the 4th digit submits at its registration */

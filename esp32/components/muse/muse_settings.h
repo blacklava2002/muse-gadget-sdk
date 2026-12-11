@@ -122,6 +122,9 @@ int muse_settings_sleep_s(void);        /* 0 = never */
 bool muse_settings_always_on(void);
 /* Which avatar the switcher shows (index into muse_avatar_names). */
 int muse_settings_avatar(void);
+/* Scramble the passcode keypad's digits on every open. */
+bool muse_settings_pass_scramble(void);
+void muse_settings_set_pass_scramble(bool on);
 /* Which ElevenLabs voice speaks the replies (index into the voice table
  * in muse_settings.c). Entry 0 is the build's configured voice. */
 int muse_settings_voice(void);

@@ -2360,7 +2360,7 @@ static void build_talk_page(lv_obj_t *tile)
  * changing it and turning it off run on the passcode's keypad (muse_passcode_ui.c); Change and Turn off
  * ask for the current code first. */
 static lv_obj_t *s_pass_on, *s_pass_sw, *s_pass_change, *s_pass_lock, *s_pass_lock_val;
-static lv_obj_t *s_pass_lock_rows[2], *s_pass_lock_checks[2];
+static lv_obj_t *s_pass_lock_rows[6], *s_pass_lock_checks[6];
 static void build_pass_page(lv_obj_t *tile);
 static void build_pass_lock_page(lv_obj_t *tile);
 static const page_t PASS = { &s_passp, build_pass_page, NULL };
@@ -2393,8 +2393,21 @@ static const char *fit_value(const char *label_text, const char *full, const cha
 
 static const char *pass_lock_name(muse_pass_lock_t m)
 {
-    return m == MUSE_PASS_LOCK_AFTER_5_MIN ? fit_value("Lock", "After 5 min", "5 min") : fit_value("Lock", "Screen off", "Sleep");
+    switch (m) {
+        case MUSE_PASS_LOCK_AFTER_1_MIN:  return fit_value("Lock", "After 1 min", "1 min");
+        case MUSE_PASS_LOCK_AFTER_5_MIN:  return fit_value("Lock", "After 5 min", "5 min");
+        case MUSE_PASS_LOCK_AFTER_15_MIN: return fit_value("Lock", "After 15 min", "15 min");
+        case MUSE_PASS_LOCK_AFTER_30_MIN: return fit_value("Lock", "After 30 min", "30 min");
+        case MUSE_PASS_LOCK_AFTER_1_HOUR: return fit_value("Lock", "After 1 hour", "1 hour");
+        default:                          return fit_value("Lock", "Screen off", "Sleep");
+    }
 }
+
+/* The Lock page's rows, in the order a person scans delays. */
+static const muse_pass_lock_t PASS_LOCK_ORDER[6] = {
+    MUSE_PASS_LOCK_SCREEN_OFF, MUSE_PASS_LOCK_AFTER_1_MIN, MUSE_PASS_LOCK_AFTER_5_MIN,
+    MUSE_PASS_LOCK_AFTER_15_MIN, MUSE_PASS_LOCK_AFTER_30_MIN, MUSE_PASS_LOCK_AFTER_1_HOUR,
+};
 
 /* The page again, as the passcode now is (on, off). */
 static void pass_rebuild(bool changed)
@@ -2466,9 +2479,17 @@ static void build_pass_page(lv_obj_t *tile)
     set_text(s_pass_lock_val, pass_lock_name(muse_passcode_lock_mode()));
     s_pass_change = icon_row(list, MUSE_ICON_TOUCH, fit_label("Change passcode", "Change code"), NULL, on_pass_change,
                              NULL);
+    switch_row(list, "Scramble keypad", muse_settings_pass_scramble(), on_pass_scramble_sw);
+    note(list, "Scramble puts the digits in a new order every time the keypad opens, "
+               "so a video of your hand does not reveal the code.");
     if (!stacked_rows()) {
         muse_settings_ui_card_fit(s_pass_change, s_list_w, 0);
     }
+}
+
+static void on_pass_scramble_sw(lv_event_t *e)
+{
+    muse_settings_set_pass_scramble(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
 static void tick_pass(void)
@@ -2481,8 +2502,8 @@ static void tick_pass(void)
 static void tick_pass_lock(void)
 {
     muse_pass_lock_t m = muse_passcode_lock_mode();
-    for (int i = 0; i < 2; i++) {
-        set_text(s_pass_lock_checks[i], (int)m == i ? LV_SYMBOL_OK : "");
+    for (int i = 0; i < 6; i++) {
+        set_text(s_pass_lock_checks[i], PASS_LOCK_ORDER[i] == m ? LV_SYMBOL_OK : "");
     }
 }
 
@@ -2496,9 +2517,11 @@ static void build_pass_lock_page(lv_obj_t *tile)
 {
     lv_obj_t *list;
     s_pass_lockp = page(tile, "Lock", true, &list);
-    static const char *const NAMES[] = { "Screen off", "After 5 min" };
-    for (int i = 0; i < 2; i++) {
-        s_pass_lock_rows[i] = row(list, NULL, NAMES[i], &s_pass_lock_checks[i], on_pass_lock_choice, (void *)(intptr_t)i);
+    static const char *const NAMES[] = { "Screen off", "After 1 min", "After 5 min",
+                                         "After 15 min", "After 30 min", "After 1 hour" };
+    for (int i = 0; i < 6; i++) {
+        s_pass_lock_rows[i] = row(list, NULL, NAMES[i], &s_pass_lock_checks[i], on_pass_lock_choice,
+                                  (void *)(intptr_t)PASS_LOCK_ORDER[i]);
         lv_obj_set_style_text_color(s_pass_lock_checks[i], lv_color_hex(COLOR_ACCENT), 0);
     }
     tick_pass_lock();

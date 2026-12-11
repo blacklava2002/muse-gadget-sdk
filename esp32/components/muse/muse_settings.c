@@ -81,6 +81,7 @@ static SemaphoreHandle_t s_lock;
 static atomic_bool s_voice_notes;
 #if CONFIG_MUSE_MOTION_GESTURES
 static atomic_bool s_lift_wake, s_face_down_quiet;
+static atomic_bool s_pass_scramble;
 #endif
 #if CONFIG_MUSE_APP_VIEW
 static bool s_apps_on;
@@ -198,6 +199,7 @@ esp_err_t muse_settings_init(void)
     uint8_t b;
 #if CONFIG_MUSE_MOTION_GESTURES
     if (nvs_get_u8(s_nvs, "lift_wake", &b) == ESP_OK) atomic_store(&s_lift_wake, b != 0);
+    if (nvs_get_u8(s_nvs, "pass_scramble", &b) == ESP_OK) atomic_store(&s_pass_scramble, b != 0);
     if (nvs_get_u8(s_nvs, "face_quiet", &b) == ESP_OK) atomic_store(&s_face_down_quiet, b != 0);
 #endif
 #if CONFIG_MUSE_UI_THEME
@@ -228,7 +230,7 @@ esp_err_t muse_settings_init(void)
         s.always_on = b;
     }
     load_u8("avatar", &s.avatar);
-    if (s.avatar >= 5) {
+    if (s.avatar >= 6) {   /* MUSE_AVATAR_COUNT */
         s.avatar = 0;
     }
     load_u8("voice", &s.voice);
@@ -436,6 +438,14 @@ void muse_settings_set_lift_wake(bool on)
 {
     atomic_store(&s_lift_wake, on);
     save_u8("lift_wake", on);
+}
+
+bool muse_settings_pass_scramble(void) { return atomic_load(&s_pass_scramble); }
+
+void muse_settings_set_pass_scramble(bool on)
+{
+    atomic_store(&s_pass_scramble, on);
+    save_u8("pass_scramble", on);
 }
 void muse_settings_set_face_down_quiet(bool on)
 {
@@ -665,7 +675,7 @@ void muse_settings_set_always_on(bool on)
 
 void muse_settings_set_avatar(int idx)
 {
-    s.avatar = (idx >= 0 && idx < 5) ? idx : 0;
+    s.avatar = (idx >= 0 && idx < 6) ? idx : 0;   /* MUSE_AVATAR_COUNT */
     save_u8("avatar", s.avatar);   /* the switcher polls it */
 }
 

@@ -60,7 +60,15 @@ extern "C" {
 typedef enum {
     MUSE_PASS_LOCK_SCREEN_OFF = 0,   /* default */
     MUSE_PASS_LOCK_AFTER_5_MIN = 1,
+    MUSE_PASS_LOCK_AFTER_1_MIN = 2,
+    MUSE_PASS_LOCK_AFTER_15_MIN = 3,
+    MUSE_PASS_LOCK_AFTER_30_MIN = 4,
+    MUSE_PASS_LOCK_AFTER_1_HOUR = 5,
 } muse_pass_lock_t;
+
+/* The "After" modes' delay: how long after screen-off (or after going
+ * idle with the screen lit) the lock falls. */
+uint32_t muse_pass_after_ms(muse_pass_lock_t lock);
 
 /* The stored record (the settings store's "passcode" blob). Never sent,
  * printed or logged. */
