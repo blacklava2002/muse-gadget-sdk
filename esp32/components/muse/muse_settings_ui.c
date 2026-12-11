@@ -2443,6 +2443,11 @@ static void on_pass_sw(lv_event_t *e)
     }
 }
 
+static void on_pass_scramble_sw(lv_event_t *e)
+{
+    muse_settings_set_pass_scramble(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 static void build_pass_page(lv_obj_t *tile)
 {
     lv_obj_t *list;
@@ -2485,11 +2490,6 @@ static void build_pass_page(lv_obj_t *tile)
     if (!stacked_rows()) {
         muse_settings_ui_card_fit(s_pass_change, s_list_w, 0);
     }
-}
-
-static void on_pass_scramble_sw(lv_event_t *e)
-{
-    muse_settings_set_pass_scramble(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
 static void tick_pass(void)

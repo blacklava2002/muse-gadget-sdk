@@ -16,6 +16,8 @@
 
 #include "muse_passcode_ui.h"
 
+#include "esp_random.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
