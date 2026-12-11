@@ -203,10 +203,10 @@ void muse_hatch_text_turn(char *text);
 /* As muse_hatch_text_turn, and also drives the on-screen THINKING/SPEAKING
  * avatar and paged reply captions on the WG1200 touchscreen. */
 void muse_chat_ui_text_turn(char *text);
-/* Speak a short line now, in the selected voice (Settings preview). */
-bool muse_chat_speak_preview(const char *text);
 #endif
 void muse_hatch_text_cancel(void);
+/* Speak a short line now, in the selected voice (Settings preview). */
+bool muse_chat_speak_preview(const char *text);
 
 /*
  * Prints one "@chat" line per call (more if `text` is long): the type, then the
